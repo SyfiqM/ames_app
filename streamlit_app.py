@@ -68,6 +68,33 @@ BATAS = {'Lot Area': (1000.0, 250000.0), 'Lot Frontage': (0.0, 400.0), 'Mas Vnr 
          'Gr Liv Area': (300.0, 6500.0), 'Total Bsmt SF': (0.0, 6500.0), '1st Flr SF': (300.0, 5500.0),
          '2nd Flr SF': (0.0, 2500.0), 'Garage Area': (0.0, 1600.0)}
 
+# Label isian pada halaman Prediksi: "Bahasa Indonesia - nama kolom asli (satuan)"
+LABEL_ID = {
+    'Lot Area': 'Luas Lahan - Lot Area (sqft)',
+    'Lot Frontage': 'Lebar Lahan Depan Jalan - Lot Frontage (feet)',
+    'Mas Vnr Area': 'Luas Lapisan Dinding Bata/Batu - Mas Vnr Area (sqft)',
+    'Gr Liv Area': 'Luas Area Hunian - Gr Liv Area (sqft)',
+    'Total Bsmt SF': 'Luas Basement - Total Bsmt SF (sqft)',
+    '1st Flr SF': 'Luas Lantai 1 - 1st Flr SF (sqft)',
+    '2nd Flr SF': 'Luas Lantai 2 - 2nd Flr SF (sqft)',
+    'Garage Area': 'Luas Garasi - Garage Area (sqft)',
+    'MS Zoning': 'Zonasi Lahan - MS Zoning',
+    'Street': 'Jenis Akses Jalan - Street',
+    'Central Air': 'AC Sentral - Central Air',
+}
+OPSI_ID = {
+    'MS Zoning': {'RL': 'Permukiman kepadatan rendah', 'RM': 'Permukiman kepadatan sedang', 'RH': 'Permukiman kepadatan tinggi',
+                  'FV': 'Permukiman Floating Village', 'C (all)': 'Komersial', 'A (agr)': 'Pertanian', 'I (all)': 'Industri'},
+    'Street': {'Pave': 'Beraspal', 'Grvl': 'Kerikil'},
+    'Central Air': {'Y': 'Ya', 'N': 'Tidak'},
+}
+
+
+def tampil_opsi(fitur):
+    peta = OPSI_ID[fitur]
+    return lambda v: f'{peta[v]} ({v})' if v in peta else str(v)
+
+
 KAMUS = pd.DataFrame([
     ('Lot Area', 'Numerik (skewed)', 'Luas lahan (sqft)'),
     ('Lot Frontage', 'Numerik (skewed)', 'Panjang sisi lahan yang menghadap jalan (feet)'),
@@ -1134,13 +1161,13 @@ def prediksi_satu():
         t[2].button('Rumah mahal (25% termahal)', on_click=terapkan_profil, args=('mahal',), key='b_mahal')
 
     st.markdown('#### 2. Spesifikasi rumah')
-    satuan = {f: 'feet' if f == 'Lot Frontage' else 'sqft' for f in BATAS}
     kol = st.columns(3)
     for i, f in enumerate(NUM_SKEWED + NUM_COLINEAR):
         lo, hi = BATAS[f]
-        kol[i % 3].number_input(f'{f} ({satuan[f]})', min_value=lo, max_value=hi, step=1.0, format='%.0f', key='in_' + f)
+        kol[i % 3].number_input(LABEL_ID[f], min_value=lo, max_value=hi, step=1.0, format='%.0f', key='in_' + f)
     for i, f in enumerate(CAT_FEATURES):
-        kol[(len(NUM_SKEWED + NUM_COLINEAR) + i) % 3].selectbox(f, sorted(d[f].unique()), key='in_' + f)
+        kol[(len(NUM_SKEWED + NUM_COLINEAR) + i) % 3].selectbox(
+            LABEL_ID[f], sorted(d[f].unique()), format_func=tampil_opsi(f), key='in_' + f)
 
     st.markdown('#### 3. Hasil estimasi')
     if not st.button('Estimasi harga', type='primary', key='b_estimasi'):
@@ -1148,7 +1175,7 @@ def prediksi_satu():
         st.stop()
     v = {f: st.session_state['in_' + f] for f in USED}
     if abs(v['Gr Liv Area'] - (v['1st Flr SF'] + v['2nd Flr SF'])) > 300:
-        st.warning('Gr Liv Area biasanya mendekati 1st Flr SF + 2nd Flr SF. Periksa kembali isian Anda.')
+        st.warning('Luas Area Hunian (Gr Liv Area) biasanya mendekati Luas Lantai 1 + Luas Lantai 2. Periksa kembali isian Anda.')
     baru = pd.DataFrame([v])[USED]
     harga = float(np.expm1(R['final_models'][nama].predict(baru))[0])
     mae = float(R['uji_all'].loc[R['uji_all']['Model'] == nama, 'MAE (USD)'].iloc[0])
