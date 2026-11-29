@@ -41,6 +41,12 @@ st.set_page_config(page_title='Dashboard Ames Housing', page_icon='🏠', layout
 st.markdown('''<style>
 div[data-testid="stMetric"]{border-radius:14px;padding:14px 18px;border:1px solid rgba(128,128,128,.28);
   border-top:4px solid #3b82f6;background:rgba(128,128,128,.08)}
+/* teks metrik boleh turun baris (tidak dipotong dengan "...") */
+div[data-testid="stMetricValue"],div[data-testid="stMetricValue"] *,
+div[data-testid="stMetricLabel"],div[data-testid="stMetricLabel"] *,
+div[data-testid="stMetricDelta"],div[data-testid="stMetricDelta"] *{
+  white-space:normal !important;overflow:visible !important;text-overflow:clip !important;overflow-wrap:anywhere}
+div[data-testid="stMetricValue"]{font-size:1.65rem !important;line-height:1.25}
 .hero{background:linear-gradient(120deg,#0f766e 0%,#2563eb 100%);padding:26px 30px;border-radius:18px;margin-bottom:10px}
 .hero .judul{color:#fff;font-size:2.1rem;font-weight:800;line-height:1.2}
 .hero p{color:#e3eeff;margin:.5rem 0 0 0}
