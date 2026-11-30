@@ -133,10 +133,10 @@ html{scroll-behavior:smooth}
 /* ---------- judul ---------- */
 [data-testid="stHeading"] h1,[data-testid="stHeading"] h2,[data-testid="stHeading"] h3,[data-testid="stHeading"] h4{font-family:'Plus Jakarta Sans',sans-serif;letter-spacing:-.018em}
 [data-testid="stHeading"] h1{font-size:2.55rem;font-weight:800;line-height:1.15;background:linear-gradient(90deg,var(--h1a) 0%,var(--h1b) 100%);-webkit-background-clip:text;background-clip:text;color:transparent;padding-bottom:.2rem}
-[data-testid="stHeading"] h2{position:relative;font-weight:700;padding-bottom:.55rem;border-bottom:1px solid var(--line);margin-top:.8rem}
+[data-testid="stHeading"] h2{position:relative;font-size:1.5rem !important;line-height:1.3;font-weight:700;padding-bottom:.5rem;border-bottom:1px solid var(--line);margin-top:.6rem}
 [data-testid="stHeading"] h2::after{content:"";position:absolute;left:0;bottom:-1px;width:64px;height:3px;border-radius:3px;background:linear-gradient(90deg,var(--accent),var(--blue))}
-[data-testid="stHeading"] h3{font-weight:700;border-left:4px solid var(--accent);padding-left:12px;margin-top:.4rem}
-[data-testid="stHeading"] h4{font-weight:700}
+[data-testid="stHeading"] h3{font-size:1.2rem !important;line-height:1.3;font-weight:700;border-left:4px solid var(--accent);padding-left:12px;margin-top:.4rem}
+[data-testid="stHeading"] h4{font-size:1.02rem !important;font-weight:700}
 [data-testid="stCaptionContainer"]{color:var(--muted)}
 hr{border-color:var(--line) !important}
 
