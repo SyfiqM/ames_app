@@ -1,6 +1,6 @@
 # ======================================================================
-#  app_ames.py - Website Estimasi Harga Rumah Ames Housing (CRISP-DM)
-#  Jalankan : streamlit run app_ames.py
+#  streamlit_app.py - Website Estimasi Harga Rumah Ames Housing (CRISP-DM)
+#  Jalankan : streamlit run streamlit_app.py
 #  Data     : AmesHousing.csv (satu folder dengan file ini)
 #  Library  : pip install -r requirements.txt
 #  Isi      : halaman 'Dashboard Analisis' = kode bab2.py (Bab II laporan);
@@ -9,6 +9,8 @@
 #             PCA_AmesHousing.ipynb (PCA pada seluruh matriks fitur).
 #  Catatan  : saat pertama dibuka, 6 model dilatih sekali (20-60 detik);
 #             setelah itu hasilnya disimpan di cache.
+#  Tampilan : otomatis mengikuti tema dark/light Streamlit, termasuk saat tema diganti
+#             lewat menu Settings (dideteksi di browser lewat JavaScript kecil).
 # ======================================================================
 import os
 import time
@@ -17,10 +19,12 @@ import matplotlib
 import numpy as np
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt  # noqa: E402
 from scipy import stats  # noqa: E402
+from scipy.stats import loguniform, randint  # noqa: E402
 from sklearn.base import clone  # noqa: E402
 from sklearn.compose import ColumnTransformer  # noqa: E402
 from sklearn.decomposition import PCA  # noqa: E402
@@ -30,45 +34,245 @@ from sklearn.impute import KNNImputer, SimpleImputer  # noqa: E402
 from sklearn.inspection import permutation_importance  # noqa: E402
 from sklearn.linear_model import ElasticNet, LinearRegression, Ridge  # noqa: E402
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score  # noqa: E402
-from sklearn.model_selection import GridSearchCV, KFold, cross_validate, train_test_split  # noqa: E402
+from sklearn.model_selection import GridSearchCV, KFold, RandomizedSearchCV, cross_validate, train_test_split  # noqa: E402
 from sklearn.neighbors import KNeighborsRegressor  # noqa: E402
 from sklearn.pipeline import Pipeline  # noqa: E402
 from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, RobustScaler, StandardScaler  # noqa: E402
 from sklearn.svm import SVR  # noqa: E402
 from sklearn.tree import DecisionTreeRegressor  # noqa: E402
 
-st.set_page_config(page_title='Dashboard Ames Housing', page_icon='🏠', layout='wide')
-st.markdown('''<style>
-div[data-testid="stMetric"]{border-radius:14px;padding:14px 18px;border:1px solid rgba(128,128,128,.28);
-  border-top:4px solid #3b82f6;background:rgba(128,128,128,.08)}
+# ----------------------------------------------------------------------
+# Tema: mengikuti mode dark/light Streamlit
+# ----------------------------------------------------------------------
+st.set_page_config(page_title='Estimasi Harga Rumah Ames', page_icon='🏠', layout='wide')
+
+
+def tema_aktif():
+    """Mengembalikan 'dark' atau 'light' sesuai tema yang sedang dipakai Streamlit."""
+    try:
+        t = st.context.theme.type          # Streamlit >= 1.46
+        if t in ('dark', 'light'):
+            return t
+    except Exception:
+        pass
+    try:
+        b = st.get_option('theme.base')
+        if b in ('dark', 'light'):
+            return b
+    except Exception:
+        pass
+    return 'dark'
+
+
+TEMA = tema_aktif()
+
+PALET = {
+    'dark': dict(
+        accent='#14b8a6', accent_text='#5eead4', blue='#3b82f6', blue_text='#93c5fd',
+        amber='#f59e0b', amber_text='#fbbf24', muted='#94a3b8',
+        line='rgba(148,163,184,.22)', card='rgba(148,163,184,.07)',
+        m_top='rgba(148,163,184,.13)', m_bot='rgba(148,163,184,.04)',
+        shadow='0 8px 24px rgba(2,6,23,.30)', glow1='rgba(37,99,235,.16)', glow2='rgba(20,184,166,.12)',
+        h1a='#99f6e4', h1b='#93c5fd', code_bg='rgba(148,163,184,.22)',
+        sidebar='linear-gradient(180deg,#0e1730 0%,#0a101f 100%)', nav_hover='rgba(148,163,184,.12)', header_bg='rgba(14,17,23,.72)'),
+    'light': dict(
+        accent='#0d9488', accent_text='#0f766e', blue='#2563eb', blue_text='#1d4ed8',
+        amber='#d97706', amber_text='#b45309', muted='#64748b',
+        line='rgba(100,116,139,.28)', card='#f8fafc',
+        m_top='#ffffff', m_bot='#f1f5f9',
+        shadow='0 6px 18px rgba(15,23,42,.08)', glow1='rgba(37,99,235,.08)', glow2='rgba(20,184,166,.09)',
+        h1a='#0f766e', h1b='#1d4ed8', code_bg='rgba(100,116,139,.16)',
+        sidebar='linear-gradient(180deg,#f1f5f9 0%,#e8eef6 100%)', nav_hover='rgba(15,23,42,.06)', header_bg='rgba(255,255,255,.78)'),
+}
+P = PALET[TEMA]
+
+
+def css_vars(p):
+    return (f"--accent:{p['accent']};--accent-text:{p['accent_text']};--blue:{p['blue']};--blue-text:{p['blue_text']};"
+            f"--amber:{p['amber']};--amber-text:{p['amber_text']};--muted:{p['muted']};--line:{p['line']};--card:{p['card']};"
+            f"--m-top:{p['m_top']};--m-bot:{p['m_bot']};--shadow:{p['shadow']};--glow1:{p['glow1']};--glow2:{p['glow2']};"
+            f"--h1a:{p['h1a']};--h1b:{p['h1b']};--code-bg:{p['code_bg']};--sidebar:{p['sidebar']};--nav-hover:{p['nav_hover']};--header-bg:{p['header_bg']};")
+
+
+# Palet bawaan dari deteksi Python; atribut data-tema (diisi JavaScript di bawah) menimpanya seketika
+# saat tema diganti lewat menu Settings, tanpa perlu refresh.
+CSS_VAR = (f":root{{{css_vars(P)}}}"
+           f":root[data-tema='dark']{{{css_vars(PALET['dark'])}}}"
+           f":root[data-tema='light']{{{css_vars(PALET['light'])}}}")
+
+# Gaya grafik matplotlib: latar transparan dan warna abu netral, terbaca di dark maupun light
+# (grafik dibuat di server, jadi tidak bisa berganti warna saat tema diganti tanpa rerun)
+plt.rcParams.update({
+    'figure.facecolor': 'none', 'axes.facecolor': 'none', 'savefig.facecolor': 'none', 'savefig.transparent': True,
+    'axes.edgecolor': '#94a3b8', 'axes.labelcolor': '#6b7a90', 'text.color': '#6b7a90',
+    'xtick.color': '#6b7a90', 'ytick.color': '#6b7a90', 'axes.titlecolor': '#6b7a90',
+    'axes.titleweight': 'bold', 'axes.titlesize': 12, 'axes.titlepad': 10, 'axes.labelsize': 10,
+    'axes.grid': True, 'axes.grid.axis': 'y', 'grid.color': '#94a3b840', 'grid.linewidth': 0.8, 'axes.axisbelow': True,
+    'legend.facecolor': 'none', 'legend.edgecolor': '#94a3b866', 'legend.labelcolor': '#6b7a90',
+    'boxplot.boxprops.color': '#3b82f6', 'boxplot.whiskerprops.color': '#3b82f6', 'boxplot.capprops.color': '#3b82f6',
+    'boxplot.medianprops.color': '#f59e0b', 'boxplot.flierprops.markeredgecolor': '#ef4444',
+    'font.size': 10, 'axes.spines.top': False, 'axes.spines.right': False,
+    'xtick.major.size': 0, 'ytick.major.size': 0, 'savefig.dpi': 160,
+})
+
+CSS_UTAMA = '''
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
+html{scroll-behavior:smooth}
+/* ---------- latar & header ---------- */
+.stApp{background-image:radial-gradient(1100px 520px at 90% -8%,var(--glow1),transparent 62%),radial-gradient(900px 480px at -8% 2%,var(--glow2),transparent 58%);background-attachment:fixed}
+[data-testid="stHeader"]{background:var(--header-bg);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+[data-testid="stAppDeployButton"],[data-testid="stDeployButton"],footer{display:none !important}
+[data-testid="stMainBlockContainer"],.block-container{padding-top:3rem;padding-bottom:4rem;max-width:1240px}
+@keyframes masuk{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+[data-testid="stMainBlockContainer"]{animation:masuk .45s ease both}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--line);border-radius:999px;border:2px solid transparent;background-clip:content-box}
+::-webkit-scrollbar-thumb:hover{background:var(--accent);background-clip:content-box}
+::selection{background:rgba(20,184,166,.28)}
+
+/* ---------- judul ---------- */
+[data-testid="stHeading"] h1,[data-testid="stHeading"] h2,[data-testid="stHeading"] h3,[data-testid="stHeading"] h4{font-family:'Plus Jakarta Sans',sans-serif;letter-spacing:-.018em}
+[data-testid="stHeading"] h1{font-size:2.55rem;font-weight:800;line-height:1.15;background:linear-gradient(90deg,var(--h1a) 0%,var(--h1b) 100%);-webkit-background-clip:text;background-clip:text;color:transparent;padding-bottom:.2rem}
+[data-testid="stHeading"] h2{position:relative;font-weight:700;padding-bottom:.55rem;border-bottom:1px solid var(--line);margin-top:.8rem}
+[data-testid="stHeading"] h2::after{content:"";position:absolute;left:0;bottom:-1px;width:64px;height:3px;border-radius:3px;background:linear-gradient(90deg,var(--accent),var(--blue))}
+[data-testid="stHeading"] h3{font-weight:700;border-left:4px solid var(--accent);padding-left:12px;margin-top:.4rem}
+[data-testid="stHeading"] h4{font-weight:700}
+[data-testid="stCaptionContainer"]{color:var(--muted)}
+hr{border-color:var(--line) !important}
+
+/* ---------- kartu metrik ---------- */
+div[data-testid="stMetric"]{position:relative;overflow:hidden;border-radius:18px;padding:18px 20px 16px 20px;border:1px solid var(--line);background:linear-gradient(180deg,var(--m-top),var(--m-bot));box-shadow:var(--shadow);transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease}
+div[data-testid="stMetric"]::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:linear-gradient(90deg,var(--accent),var(--blue))}
+div[data-testid="stMetric"]::after{content:"";position:absolute;right:-34px;bottom:-46px;width:120px;height:120px;border-radius:50%;background:radial-gradient(circle,rgba(20,184,166,.18),transparent 70%);pointer-events:none}
+div[data-testid="stMetric"]:hover{transform:translateY(-3px);border-color:var(--accent)}
 /* teks metrik boleh turun baris (tidak dipotong dengan "...") */
-div[data-testid="stMetricValue"],div[data-testid="stMetricValue"] *,
-div[data-testid="stMetricLabel"],div[data-testid="stMetricLabel"] *,
-div[data-testid="stMetricDelta"],div[data-testid="stMetricDelta"] *{
-  white-space:normal !important;overflow:visible !important;text-overflow:clip !important;overflow-wrap:anywhere}
-div[data-testid="stMetricValue"]{font-size:1.65rem !important;line-height:1.25}
-.hero{background:linear-gradient(120deg,#0f766e 0%,#2563eb 100%);padding:26px 30px;border-radius:18px;margin-bottom:10px}
-.hero .judul{color:#fff;font-size:2.1rem;font-weight:800;line-height:1.2}
-.hero p{color:#e3eeff;margin:.5rem 0 0 0}
-.chip{display:inline-block;padding:3px 12px;margin:10px 6px 0 0;border-radius:999px;background:rgba(255,255,255,.2);
-  color:#fff;font-size:.8rem}
-.kartu{border-radius:12px;padding:12px 16px;border:1px solid rgba(128,128,128,.3);background:rgba(128,128,128,.07);
-  margin-bottom:8px;font-size:.93rem;line-height:1.5}
-.sebelum{border-left:6px solid #f59e0b}
-.sesudah{border-left:6px solid #14b8a6}
-.info{border-left:6px solid #3b82f6}
-.tag{font-size:.68rem;letter-spacing:.09em;font-weight:700;opacity:.7;margin-bottom:2px}
-</style>''', unsafe_allow_html=True)
+div[data-testid="stMetricValue"],div[data-testid="stMetricValue"] *,div[data-testid="stMetricLabel"],div[data-testid="stMetricLabel"] *,div[data-testid="stMetricDelta"],div[data-testid="stMetricDelta"] *{white-space:normal !important;overflow:visible !important;text-overflow:clip !important;overflow-wrap:anywhere}
+div[data-testid="stMetricLabel"] *{font-size:.7rem !important;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+div[data-testid="stMetricValue"]{font-family:'Plus Jakarta Sans',sans-serif;font-size:1.65rem !important;font-weight:800;line-height:1.25;letter-spacing:-.01em}
+
+/* ---------- hero beranda (teks putih di atas gradien, aman di dark maupun light) ---------- */
+.hero{position:relative;overflow:hidden;background:radial-gradient(rgba(255,255,255,.14) 1.2px,transparent 1.5px) 0 0/22px 22px,linear-gradient(120deg,#0f766e 0%,#1d4ed8 100%);padding:42px 46px;border-radius:26px;margin-bottom:18px;box-shadow:0 22px 48px rgba(15,23,42,.30)}
+.hero::before{content:"";position:absolute;right:-70px;top:-90px;width:340px;height:340px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.26),transparent 68%)}
+.hero::after{content:"";position:absolute;right:150px;bottom:-130px;width:280px;height:280px;border-radius:50%;background:radial-gradient(circle,rgba(94,234,212,.32),transparent 70%)}
+.hero .judul{position:relative;z-index:1;color:#fff;font-family:'Plus Jakarta Sans',sans-serif;font-size:2.7rem;font-weight:800;line-height:1.12;letter-spacing:-.025em;text-shadow:0 2px 14px rgba(2,6,23,.25)}
+.hero p{position:relative;z-index:1;color:#e0f2fe;margin:.85rem 0 0 0;max-width:760px;font-size:1.05rem;line-height:1.6}
+.hero .chips{position:relative;z-index:1;margin-top:8px}
+.chip{display:inline-block;padding:5px 15px;margin:10px 8px 0 0;border-radius:999px;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.30);color:#fff;font-size:.8rem;font-weight:600;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);transition:background .15s ease,transform .15s ease}
+.chip:hover{background:rgba(255,255,255,.28);transform:translateY(-1px)}
+
+/* ---------- kartu keterangan ---------- */
+.kartu{border-radius:16px;padding:16px 20px;border:1px solid var(--line);background:var(--card);margin-bottom:12px;font-size:.94rem;line-height:1.65;box-shadow:0 1px 2px rgba(15,23,42,.05);transition:transform .15s ease,box-shadow .15s ease}
+.kartu:hover{transform:translateY(-1px);box-shadow:0 8px 22px rgba(15,23,42,.10)}
+.kartu code{background:var(--code-bg);padding:1px 6px;border-radius:6px;font-size:.88em}
+.sebelum{border-left:5px solid var(--amber);background:linear-gradient(90deg,rgba(245,158,11,.14),var(--card) 65%)}
+.sesudah{border-left:5px solid var(--accent);background:linear-gradient(90deg,rgba(20,184,166,.15),var(--card) 65%)}
+.info{border-left:5px solid var(--blue);background:linear-gradient(90deg,rgba(59,130,246,.14),var(--card) 65%)}
+.tag{display:flex;align-items:center;gap:7px;font-size:.68rem;letter-spacing:.13em;font-weight:800;margin-bottom:6px}
+.tag::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.sebelum .tag{color:var(--amber-text)}
+.sesudah .tag{color:var(--accent-text)}
+.info .tag{color:var(--blue-text)}
+
+/* ---------- tab (gaya pil) ---------- */
+div[data-baseweb="tab-list"]{gap:4px;padding:4px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+div[data-baseweb="tab-highlight"],div[data-baseweb="tab-border"]{display:none !important}
+button[data-baseweb="tab"]{border-radius:10px;padding:8px 16px;font-weight:600;color:var(--muted);transition:background .15s ease,color .15s ease}
+button[data-baseweb="tab"]:hover{background:rgba(20,184,166,.10);color:var(--accent-text)}
+button[data-baseweb="tab"][aria-selected="true"]{background:linear-gradient(90deg,rgba(20,184,166,.24),rgba(59,130,246,.18));color:var(--accent-text);box-shadow:inset 0 0 0 1px rgba(20,184,166,.35)}
+div[data-baseweb="tab-panel"]{padding-top:1rem}
+
+/* ---------- sidebar ---------- */
+section[data-testid="stSidebar"]{background:var(--sidebar);border-right:1px solid var(--line)}
+[data-testid="stSidebarNavViewButton"],[data-testid="stSidebarNavSeparator"]{display:none !important}
+[data-testid="stNavSectionHeader"]{font-size:.68rem !important;letter-spacing:.14em;text-transform:uppercase;font-weight:800 !important;color:var(--muted) !important}
+a[data-testid="stSidebarNavLink"]{border-radius:10px;margin:2px 0;transition:background .15s ease,padding-left .15s ease}
+a[data-testid="stSidebarNavLink"]:hover{background:var(--nav-hover);padding-left:14px}
+a[data-testid="stSidebarNavLink"][aria-current="page"]{background:rgba(20,184,166,.18);color:var(--accent-text);font-weight:700;box-shadow:inset 3px 0 0 var(--accent)}
+[data-testid="stSidebarUserContent"]{padding-top:1.25rem !important}
+[data-testid="stSidebarUserContent"] [data-testid="stCaptionContainer"]{font-size:.8rem;line-height:1.6}
+
+/* ---------- tombol & tautan ---------- */
+.stButton>button,.stDownloadButton>button{border-radius:12px;font-weight:600;padding:.45rem 1.1rem;border:1px solid var(--line);transition:all .15s ease}
+.stButton>button:hover,.stDownloadButton>button:hover{border-color:var(--accent);color:var(--accent-text);transform:translateY(-1px)}
+button[kind="primary"],button[data-testid="stBaseButton-primary"]{background:linear-gradient(90deg,#0f766e,#2563eb) !important;border:none !important;color:#fff !important;box-shadow:0 6px 18px rgba(37,99,235,.30)}
+button[kind="primary"]:hover,button[data-testid="stBaseButton-primary"]:hover{filter:brightness(1.1);color:#fff !important;box-shadow:0 10px 26px rgba(37,99,235,.40)}
+a[data-testid="stPageLink-NavLink"]{border-radius:10px;font-weight:700;transition:background .15s ease}
+a[data-testid="stPageLink-NavLink"],a[data-testid="stPageLink-NavLink"] *{color:var(--accent-text) !important}
+a[data-testid="stPageLink-NavLink"]:hover{background:rgba(20,184,166,.12)}
+
+/* ---------- isian, kotak, tabel, grafik ---------- */
+div[data-baseweb="select"]>div,div[data-baseweb="input"],div[data-baseweb="base-input"]{border-radius:11px}
+div[data-baseweb="select"]>div:focus-within,div[data-baseweb="input"]:focus-within{border-color:var(--accent) !important;box-shadow:0 0 0 3px rgba(20,184,166,.18)}
+[data-testid="stVerticalBlockBorderWrapper"]{border-radius:18px;transition:border-color .18s ease}
+[data-testid="stVerticalBlockBorderWrapper"]:hover{border-color:var(--accent) !important}
+[data-testid="stAlert"]{border-radius:14px;border:1px solid var(--line);box-shadow:0 1px 2px rgba(15,23,42,.05)}
+[data-testid="stExpander"]{border-radius:14px;border:1px solid var(--line);background:var(--card)}
+[data-testid="stExpander"] summary{font-weight:600}
+[data-testid="stDataFrame"]{border-radius:14px;overflow:hidden;border:1px solid var(--line);box-shadow:0 1px 2px rgba(15,23,42,.05)}
+[data-testid="stImage"] img{border-radius:16px;border:1px solid var(--line);background:var(--card);padding:10px;box-sizing:border-box}
+[data-testid="stArrowVegaLiteChart"]{border-radius:16px;border:1px solid var(--line);background:var(--card);padding:10px 8px 4px 8px;box-sizing:border-box}
+[data-testid="stCode"]{border-radius:14px}
+[data-testid="stProgress"] > div > div > div{border-radius:999px}
+
+@media (max-width:640px){
+  .hero{padding:26px 22px;border-radius:20px}
+  .hero .judul{font-size:1.85rem}
+  [data-testid="stHeading"] h1{font-size:1.9rem}
+}
+@media (prefers-reduced-motion:reduce){
+  *{animation:none !important;transition:none !important}
+}
+'''
+CSS_EKSTRA = '''
+/* iframe pendeteksi tema tidak boleh memakai ruang di halaman */
+div[data-testid="stElementContainer"]:has(iframe[height="0"]),
+div.element-container:has(iframe[height="0"]){position:absolute;width:0;height:0;overflow:hidden;margin:0;padding:0}
+'''
+
+st.markdown(f'<style>{CSS_VAR}{CSS_UTAMA}{CSS_EKSTRA}</style>', unsafe_allow_html=True)
+
+# Pendeteksi tema di browser: membaca warna teks aplikasi (gelap = tema light, terang = tema dark)
+# lalu menulis atribut data-tema pada <html>, sehingga CSS berganti seketika saat tema diubah.
+JS_TEMA = r"""
+<script>
+(function () {
+  var doc;
+  try { doc = window.parent.document; } catch (e) { return; }
+  function terang(c) {
+    var m = (c || '').match(/[\d.]+/g);
+    if (!m || m.length < 3) return null;
+    return (0.299 * m[0] + 0.587 * m[1] + 0.114 * m[2]) / 255;
+  }
+  function cek() {
+    var el = doc.querySelector('.stApp') || doc.body;
+    var l = terang(window.parent.getComputedStyle(el).color);
+    if (l === null) return;
+    var t = l > 0.5 ? 'dark' : 'light';
+    if (doc.documentElement.getAttribute('data-tema') !== t) doc.documentElement.setAttribute('data-tema', t);
+  }
+  cek();
+  setInterval(cek, 300);
+})();
+</script>
+"""
+try:
+    components.html(JS_TEMA, height=0)
+except Exception:
+    pass
 
 # ----------------------------------------------------------------------
 # Konstanta (pipeline mengikuti ames_crispdm.ipynb)
 # ----------------------------------------------------------------------
 DATA_FILE = 'AmesHousing.csv'
 TARGET = 'SalePrice'
+EMAIL_KONTAK = 'syfiqmaulana1230@gmail.com'
 NUM_SKEWED = ['Lot Area', 'Lot Frontage', 'Mas Vnr Area']
 NUM_COLINEAR = ['Gr Liv Area', 'Total Bsmt SF', '1st Flr SF', '2nd Flr SF', 'Garage Area']
 CAT_FEATURES = ['MS Zoning', 'Street', 'Central Air']
 USED = NUM_SKEWED + NUM_COLINEAR + CAT_FEATURES
+NUM_ORD = ['Overall Qual']          # tambahan model lanjutan: kualitas bangunan
+CAT_LOK = ['Neighborhood']          # tambahan model lanjutan: lokasi
+USED_LANJUT = USED + NUM_ORD + CAT_LOK
 NUM_ALL = NUM_SKEWED + NUM_COLINEAR + ['Overall Qual', 'Year Built']
 BATAS = {'Lot Area': (1000.0, 250000.0), 'Lot Frontage': (0.0, 400.0), 'Mas Vnr Area': (0.0, 2000.0),
          'Gr Liv Area': (300.0, 6500.0), 'Total Bsmt SF': (0.0, 6500.0), '1st Flr SF': (300.0, 5500.0),
@@ -78,7 +282,7 @@ BATAS = {'Lot Area': (1000.0, 250000.0), 'Lot Frontage': (0.0, 400.0), 'Mas Vnr 
 LABEL_ID = {
     'Lot Area': 'Luas Lahan - Lot Area (sqft)',
     'Lot Frontage': 'Lebar Lahan Depan Jalan - Lot Frontage (feet)',
-    'Mas Vnr Area': 'Luas Lapisan Dinding Bata/Batu - Mas Vnr Area (sqft)',
+    'Mas Vnr Area': 'Luas Dinding Bata/Batu - Mas Vnr Area (sqft)',
     'Gr Liv Area': 'Luas Area Hunian - Gr Liv Area (sqft)',
     'Total Bsmt SF': 'Luas Basement - Total Bsmt SF (sqft)',
     '1st Flr SF': 'Luas Lantai 1 - 1st Flr SF (sqft)',
@@ -87,12 +291,22 @@ LABEL_ID = {
     'MS Zoning': 'Zonasi Lahan - MS Zoning',
     'Street': 'Jenis Akses Jalan - Street',
     'Central Air': 'AC Sentral - Central Air',
+    'Overall Qual': 'Kualitas Bangunan - Overall Qual (1-10)',
+    'Neighborhood': 'Lingkungan - Neighborhood',
 }
 OPSI_ID = {
     'MS Zoning': {'RL': 'Permukiman kepadatan rendah', 'RM': 'Permukiman kepadatan sedang', 'RH': 'Permukiman kepadatan tinggi',
                   'FV': 'Permukiman Floating Village', 'C (all)': 'Komersial', 'A (agr)': 'Pertanian', 'I (all)': 'Industri'},
     'Street': {'Pave': 'Beraspal', 'Grvl': 'Kerikil'},
     'Central Air': {'Y': 'Ya', 'N': 'Tidak'},
+    'Neighborhood': {'Blmngtn': 'Bloomington Heights', 'Blueste': 'Bluestem', 'BrDale': 'Briardale', 'BrkSide': 'Brookside',
+                     'ClearCr': 'Clear Creek', 'CollgCr': 'College Creek', 'Crawfor': 'Crawford', 'Edwards': 'Edwards',
+                     'Gilbert': 'Gilbert', 'Greens': 'Greens', 'GrnHill': 'Green Hills', 'IDOTRR': 'Iowa DOT & Rail Road',
+                     'Landmrk': 'Landmark', 'MeadowV': 'Meadow Village', 'Mitchel': 'Mitchell', 'NAmes': 'North Ames',
+                     'NoRidge': 'Northridge', 'NPkVill': 'Northpark Villa', 'NridgHt': 'Northridge Heights',
+                     'NWAmes': 'Northwest Ames', 'OldTown': 'Old Town', 'SWISU': 'South & West of Iowa State Univ.',
+                     'Sawyer': 'Sawyer', 'SawyerW': 'Sawyer West', 'Somerst': 'Somerset', 'StoneBr': 'Stone Brook',
+                     'Timber': 'Timberland', 'Veenker': 'Veenker'},
 }
 
 
@@ -137,6 +351,10 @@ def tampil_fig(fig):
 def gaya(ax, title=None):
     for s in ('top', 'right'):
         ax.spines[s].set_visible(False)
+    for s in ('left', 'bottom'):
+        ax.spines[s].set_color('#94a3b8')
+        ax.spines[s].set_alpha(0.6)
+    ax.tick_params(length=0)
     if title:
         ax.set_title(title, fontweight='bold')
 
@@ -177,7 +395,7 @@ def siapkan(df):
     return dict(anomali=anomali, bersih=bersih, X=X, y=y, Xtr=Xtr, Xte=Xte, ytr=ytr, yte=yte)
 
 
-def buat_preprocessor(pca_kolinear=True, indikator=False):
+def buat_preprocessor(pca_kolinear=True, indikator=False, lanjutan=False):
     pipe_skew = Pipeline([
         ('impute', SimpleImputer(strategy='median', add_indicator=indikator)),
         ('log', FunctionTransformer(np.log1p, feature_names_out='one-to-one')),
@@ -190,16 +408,21 @@ def buat_preprocessor(pca_kolinear=True, indikator=False):
         ('impute', SimpleImputer(strategy='most_frequent')),
         ('ohe', OneHotEncoder(handle_unknown='ignore', sparse_output=False)),
     ])
-    return ColumnTransformer([
+    bagian = [
         ('skew', pipe_skew, NUM_SKEWED),
         ('colinear', Pipeline(langkah), NUM_COLINEAR),
-        ('cat', pipe_cat, CAT_FEATURES),
-    ], remainder='drop')
+        ('cat', pipe_cat, CAT_FEATURES + (CAT_LOK if lanjutan else [])),
+    ]
+    if lanjutan:
+        bagian.append(('kualitas', Pipeline([('impute', SimpleImputer(strategy='median')),
+                                             ('scale', StandardScaler())]), NUM_ORD))
+    return ColumnTransformer(bagian, remainder='drop')
 
 
-def pipa(model, mode='kolinear', indikator=False):
-    """mode: 'kolinear' (pipeline utama), 'tanpa' (tanpa PCA), 'seluruh' (PCA pada seluruh matriks)."""
-    langkah = [('prep', buat_preprocessor(pca_kolinear=(mode == 'kolinear'), indikator=indikator))]
+def pipa(model, mode='kolinear', indikator=False, lanjutan=False):
+    """mode: 'kolinear' (pipeline utama), 'tanpa' (tanpa PCA), 'seluruh' (PCA pada seluruh matriks).
+    lanjutan=True menambah Overall Qual (kualitas) dan Neighborhood (lokasi)."""
+    langkah = [('prep', buat_preprocessor(pca_kolinear=(mode == 'kolinear'), indikator=indikator, lanjutan=lanjutan))]
     if mode == 'seluruh':
         langkah.append(('pca', PCA(n_components=0.95, random_state=42)))
     langkah.append(('model', model))
@@ -230,11 +453,11 @@ def daftar_model():
 SCORING = {'mae': 'neg_mean_absolute_error', 'rmse': 'neg_root_mean_squared_error', 'r2': 'r2'}
 
 
-@st.cache_resource(show_spinner='Melatih dan mengevaluasi 6 model (hanya sekali, sekitar 20-60 detik)...')
-def eksperimen():
+def _eksperimen(lanjutan):
+    fitur = USED_LANJUT if lanjutan else USED
     S = siapkan(muat_data())
     Xtr, Xte, ytr, yte = S['Xtr'], S['Xte'], S['ytr'], S['yte']
-    pipes = {n: pipa(m) for n, m in daftar_model().items()}
+    pipes = {n: pipa(m, lanjutan=lanjutan) for n, m in daftar_model().items()}
     kf = KFold(n_splits=5, shuffle=True, random_state=42)
     rows, folds = [], {}
     for nama, pipe in pipes.items():
@@ -259,12 +482,22 @@ def eksperimen():
     uji = {'r2': u['R2'], 'mae_usd': u['MAE (USD)'], 'rmse_usd': u['RMSE (USD)'], 'rmse_log': u['RMSE (log)']}
     eval_model = fit_train[best]
     pred_log = eval_model.predict(Xte)
-    imp = permutation_importance(eval_model, Xte[USED], yte, n_repeats=5, random_state=42,
+    imp = permutation_importance(eval_model, Xte[fitur], yte, n_repeats=5, random_state=42,
                                  scoring='neg_root_mean_squared_error', n_jobs=1)
-    imp_df = pd.DataFrame({'Fitur': USED, 'Kenaikan RMSE (log) bila diacak': imp.importances_mean}
+    imp_df = pd.DataFrame({'Fitur': fitur, 'Kenaikan RMSE (log) bila diacak': imp.importances_mean}
                           ).sort_values('Kenaikan RMSE (log) bila diacak', ascending=False)
     return dict(hasil_cv=hasil_cv, folds=folds, best=best, uji=uji, uji_all=uji_all, imp=imp_df, y_test=yte,
-                pred_log=pred_log, prep_fit=buat_preprocessor().fit(Xtr), final_models=final_models)
+                pred_log=pred_log, prep_fit=buat_preprocessor(lanjutan=lanjutan).fit(Xtr), final_models=final_models)
+
+
+@st.cache_resource(show_spinner='Melatih dan mengevaluasi 6 model dasar (hanya sekali, sekitar 20-60 detik)...')
+def eksperimen():
+    return _eksperimen(False)
+
+
+@st.cache_resource(show_spinner='Melatih 6 model lanjutan dengan kualitas dan lokasi (hanya sekali, sekitar 20-60 detik)...')
+def eksperimen_lanjutan():
+    return _eksperimen(True)
 
 
 def n_komponen(evr, batas):
@@ -431,6 +664,72 @@ def analisis_eda(df):
     return A
 
 
+DIST = {
+    'model__learning_rate': loguniform(0.02, 0.3),
+    'model__max_iter': randint(150, 600),
+    'model__max_leaf_nodes': randint(8, 64),
+    'model__min_samples_leaf': randint(10, 60),
+    'model__l2_regularization': loguniform(1e-3, 10),
+}
+
+
+@st.cache_resource(show_spinner='Menjalankan RandomizedSearch 5-fold (sekitar 1-2 menit)...')
+def jalankan_random():
+    S = siapkan(muat_data())
+    pipe = pipa(HistGradientBoostingRegressor(random_state=42), lanjutan=True)
+    rs = RandomizedSearchCV(pipe, DIST, n_iter=20, cv=KFold(n_splits=5, shuffle=True, random_state=42),
+                            scoring='neg_root_mean_squared_error', random_state=42, n_jobs=1)
+    rs.fit(S['Xtr'], S['ytr'])
+    p = rs.best_estimator_.predict(S['Xte'])
+    tabel = pd.DataFrame(rs.cv_results_)
+    kolom = {'param_model__learning_rate': 'learning_rate', 'param_model__max_iter': 'max_iter',
+             'param_model__max_leaf_nodes': 'max_leaf_nodes', 'param_model__min_samples_leaf': 'min_samples_leaf',
+             'param_model__l2_regularization': 'l2_regularization'}
+    tabel = tabel[list(kolom) + ['mean_test_score', 'rank_test_score']].rename(columns=kolom)
+    for k in kolom.values():
+        tabel[k] = pd.to_numeric(tabel[k])
+    tabel['RMSE CV (log)'] = -tabel.pop('mean_test_score')
+    tabel = tabel.rename(columns={'rank_test_score': 'Peringkat'}).sort_values('Peringkat')
+    return dict(params={k.replace('model__', ''): (round(float(v), 4) if isinstance(v, float) else int(v))
+                        for k, v in rs.best_params_.items()},
+                cv=-rs.best_score_, r2=r2_score(S['yte'], p),
+                mae=mean_absolute_error(np.expm1(S['yte']), np.expm1(p)),
+                rmse=rmse_fn(np.expm1(S['yte']), np.expm1(p)), tabel=tabel)
+
+
+@st.cache_resource(show_spinner='Menjalankan nested cross-validation (sekitar 1-2 menit)...')
+def jalankan_nested():
+    S = siapkan(muat_data())
+    pipe = pipa(HistGradientBoostingRegressor(random_state=42), lanjutan=True)
+    dalam = RandomizedSearchCV(pipe, DIST, n_iter=6, cv=KFold(n_splits=3, shuffle=True, random_state=1),
+                               scoring='neg_root_mean_squared_error', random_state=42, n_jobs=1)
+    nc = cross_validate(dalam, S['Xtr'], S['ytr'], cv=KFold(n_splits=5, shuffle=True, random_state=42),
+                        scoring=SCORING, n_jobs=1)
+    return dict(rmse=-nc['test_rmse'], r2=nc['test_r2'])
+
+
+@st.cache_data(show_spinner=False)
+def analisis_galat():
+    S = siapkan(muat_data())
+    E = eksperimen_lanjutan()
+    num = NUM_SKEWED + NUM_COLINEAR
+    aktual = np.expm1(E['y_test'].values)
+    prediksi = np.expm1(E['pred_log'])
+    galat = np.abs(aktual - prediksi)
+    persen = galat / aktual * 100
+    seg = pd.qcut(aktual, 4, labels=['Q1 (termurah)', 'Q2', 'Q3', 'Q4 (termahal)'])
+    per_seg = pd.DataFrame({'Segmen': seg, 'MAE (USD)': galat, 'Galat relatif (%)': persen}).groupby('Segmen', observed=True).agg(
+        Jumlah=('MAE (USD)', 'size'), **{'MAE (USD)': ('MAE (USD)', 'mean'), 'Galat relatif (%)': ('Galat relatif (%)', 'mean')})
+    Xtr, Xte = S['Xtr'], S['Xte']
+    rentang = pd.DataFrame({'Minimum': Xtr[num].min(), 'Persentil 1': Xtr[num].quantile(0.01),
+                            'Persentil 99': Xtr[num].quantile(0.99), 'Maksimum': Xtr[num].max()})
+    luar = ((Xte[num] < rentang['Persentil 1']) | (Xte[num] > rentang['Persentil 99'])).any(axis=1).values
+    ringkas = dict(model=E['best'], n_luar=int(luar.sum()), n=len(luar),
+                   mae_luar=galat[luar].mean(), mae_dalam=galat[~luar].mean(),
+                   rel_luar=persen[luar].mean(), rel_dalam=persen[~luar].mean())
+    return dict(per_seg=per_seg, rentang=rentang, ringkas=ringkas)
+
+
 PAGES = {}
 
 # ======================================================================
@@ -444,11 +743,9 @@ def beranda():
         f'''<div class="hero"><div class="judul">Estimasi Harga Rumah Ames Housing</div>
         <p>Dari data mentah sampai prediksi: eksplorasi, penanganan data hilang, PCA, enam algoritma regresi,
         dan aplikasi prediksi interaktif.</p>
-        <span class="chip">CRISP-DM</span><span class="chip">Regresi</span>
-        <span class="chip">Model terbaik: {R['best']}</span><span class="chip">Streamlit</span></div>''',
+        <div class="chips"><span class="chip">CRISP-DM</span><span class="chip">Regresi</span>
+        <span class="chip">Model terbaik: {R['best']}</span><span class="chip">Streamlit</span></div></div>''',
         unsafe_allow_html=True)
-    st.caption('Disusun oleh: Fajar Ramadhan (241011400419) · Nofal Nurfadilah (241011402283) · '
-               'Syafiq Maulana (241011401965)')
     c = st.columns(4)
     c[0].metric('Rumah dalam dataset', f'{len(d):,}')
     c[1].metric('Fitur prediktor', d.shape[1] - 3)
@@ -476,13 +773,21 @@ def beranda():
                 st.page_link(PAGES[k], label='Buka halaman', icon=':material/arrow_forward:')
 
     st.subheader('Hasil utama')
-    u = R['uji']
+    B = eksperimen_lanjutan()
+    u, ub = R['uji'], B['uji']
+    st.markdown('**Model dasar** (11 fitur: ukuran dan zonasi)')
     m = st.columns(4)
     m[0].metric('Model terbaik (CV)', R['best'])
     m[1].metric('R² data uji', f"{u['r2']:.3f}")
     m[2].metric('MAE data uji', usd(u['mae_usd']))
     m[3].metric('RMSE data uji', usd(u['rmse_usd']))
-    st.caption(f"Rata-rata galat sekitar {u['mae_usd'] / d[TARGET].mean() * 100:.0f}% dari harga rata-rata. "
+    st.markdown('**Model lanjutan** (13 fitur: ditambah kualitas bangunan dan lingkungan)')
+    m = st.columns(4)
+    m[0].metric('Model terbaik (CV)', B['best'])
+    m[1].metric('R² data uji', f"{ub['r2']:.3f}", f"{ub['r2'] - u['r2']:+.3f} vs dasar")
+    m[2].metric('MAE data uji', usd(ub['mae_usd']), f"{ub['mae_usd'] - u['mae_usd']:+,.0f} vs dasar", delta_color='inverse')
+    m[3].metric('RMSE data uji', usd(ub['rmse_usd']), f"{ub['rmse_usd'] - u['rmse_usd']:+,.0f} vs dasar", delta_color='inverse')
+    st.caption(f"Pada model lanjutan, rata-rata galat sekitar {ub['mae_usd'] / d[TARGET].mean() * 100:.0f}% dari harga rata-rata. "
                'Model dipilih lewat validasi silang pada data latih dan diuji satu kali pada data uji (20%).')
 
 
@@ -500,19 +805,24 @@ def dashboard():
     )
     st.caption('Praktikum Machine Learning - Fajar Ramadhan, Nofal Nurfadilah, Syafiq Maulana')
 
-    # 2.4 Input form dan 2.5 sidebar: filter data
-    st.sidebar.header('Filter Data')
+    # Ringkasan Data tampil paling atas, tetapi nilainya mengikuti filter yang ada di bagian
+    # 'Tabel Data dan Filter Data' di bawahnya, sehingga tempatnya disiapkan lebih dulu.
+    kotak_ringkasan = st.container()
 
-    pilihan_nb = ['Semua'] + sorted(df['Neighborhood'].unique())
-    nb = st.sidebar.selectbox('Neighborhood', pilihan_nb)
+    # 2.4 Input form: filter data (dipindah dari sidebar ke bawah judul tabel)
+    st.subheader('Tabel Data dan Filter Data')
+    with st.container(border=True):
+        f1, f2, f3 = st.columns(3)
+        pilihan_nb = ['Semua'] + sorted(df['Neighborhood'].unique())
+        nb = f1.selectbox('Neighborhood', pilihan_nb)
 
-    th_min, th_max = int(df['Year Built'].min()), int(df['Year Built'].max())
-    tahun = st.sidebar.slider('Rentang Year Built', th_min, th_max, (th_min, th_max))
+        th_min, th_max = int(df['Year Built'].min()), int(df['Year Built'].max())
+        tahun = f2.slider('Rentang Year Built', th_min, th_max, (th_min, th_max))
 
-    hg_min, hg_max = int(df['SalePrice'].min()), int(df['SalePrice'].max())
-    harga = st.sidebar.slider('Rentang SalePrice (USD)', hg_min, hg_max, (hg_min, hg_max), step=1000)
+        hg_min, hg_max = int(df['SalePrice'].min()), int(df['SalePrice'].max())
+        harga = f3.slider('Rentang SalePrice (USD)', hg_min, hg_max, (hg_min, hg_max), step=1000)
 
-    semua_kolom = st.sidebar.checkbox('Tampilkan semua 82 kolom pada tabel')
+        semua_kolom = st.checkbox('Tampilkan semua 82 kolom pada tabel')
 
     # data hasil filter dipakai oleh tabel, metric, dan grafik
     data = df[df['Year Built'].between(*tahun) & df['SalePrice'].between(*harga)]
@@ -520,20 +830,20 @@ def dashboard():
         data = data[data['Neighborhood'] == nb]
 
     if data.empty:
-        st.warning('Tidak ada rumah yang cocok dengan filter. Ubah pilihan di sidebar.')
+        st.warning('Tidak ada rumah yang cocok dengan filter. Ubah pilihan filter di atas.')
         st.stop()
 
-    # 2.2 st.metric di dalam st.columns
-    st.subheader('Ringkasan Data')
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric('Total Baris Data', f'{len(data):,}')
-    m2.metric('Rata-rata SalePrice', f'${data["SalePrice"].mean():,.0f}',
-              f'{data["SalePrice"].mean() - df["SalePrice"].mean():,.0f} vs seluruh data')
-    m3.metric('Rata-rata Gr Liv Area', f'{data["Gr Liv Area"].mean():,.0f} sqft')
-    m4.metric('Rata-rata Overall Qual', f'{data["Overall Qual"].mean():.1f}')
+    # 2.2 st.metric di dalam st.columns (diisi ke kotak di bagian atas)
+    with kotak_ringkasan:
+        st.subheader('Ringkasan Data')
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric('Total Baris Data', f'{len(data):,}')
+        m2.metric('Rata-rata SalePrice', f'${data["SalePrice"].mean():,.0f}',
+                  f'{data["SalePrice"].mean() - df["SalePrice"].mean():,.0f} vs seluruh data')
+        m3.metric('Rata-rata Gr Liv Area', f'{data["Gr Liv Area"].mean():,.0f} sqft')
+        m4.metric('Rata-rata Overall Qual', f'{data["Overall Qual"].mean():.1f}')
 
     # 2.2 st.dataframe: tabel interaktif
-    st.subheader('Tabel Data')
     kolom_utama = ['Neighborhood', 'Year Built', 'Overall Qual', 'Gr Liv Area', 'Lot Area', 'SalePrice']
     st.dataframe(data if semua_kolom else data[kolom_utama])
     st.download_button('Download hasil filter (CSV)', (data if semua_kolom else data[kolom_utama]).to_csv(index=False).encode('utf-8'),
@@ -557,7 +867,7 @@ def dashboard():
     # ---------------- Pengembangan (tambahan baru) ----------------
     st.divider()
     st.subheader('Eksplorasi Lanjutan')
-    st.caption('Mengikuti filter di sidebar.')
+    st.caption('Mengikuti filter pada bagian Tabel Data dan Filter Data.')
     t1, t2, t3 = st.tabs(['Korelasi dengan harga', 'Harga per Neighborhood', 'Fitur kategorikal'])
     with t1:
         kor = (data.select_dtypes('number').corr()[TARGET].drop([TARGET, 'Order', 'PID'], errors='ignore')
@@ -680,13 +990,15 @@ def eda():
         kor = d[kol].corr()
         fig, ax = plt.subplots(figsize=(7.5, 5.5))
         im = ax.imshow(kor.values, cmap='RdBu_r', vmin=-1, vmax=1)
+        ax.grid(False)
         ax.set_xticks(range(len(kol)))
         ax.set_yticks(range(len(kol)))
         ax.set_xticklabels(kol, rotation=60, ha='right', fontsize=8)
         ax.set_yticklabels(kol, fontsize=8)
         for i in range(len(kol)):
             for j in range(len(kol)):
-                ax.text(j, i, f'{kor.values[i, j]:.2f}', ha='center', va='center', fontsize=6)
+                ax.text(j, i, f'{kor.values[i, j]:.2f}', ha='center', va='center', fontsize=6,
+                        color='#0f172a' if abs(kor.values[i, j]) < 0.45 else '#ffffff')
         fig.colorbar(im, ax=ax, shrink=0.8)
         fig.tight_layout()
         tampil_fig(fig)
@@ -727,7 +1039,7 @@ def eda():
            f"Model baseline (selalu menebak rata-rata): RMSE <b>{A['base_rmse']:,.0f}</b>, MAE <b>{A['base_mae']:,.0f}</b>.",
            f"Regresi dengan Gr Liv Area: RMSE <b>{A['reg_rmse']:,.0f}</b>, MAE <b>{A['reg_mae']:,.0f}</b>, R² <b>{A['reg_r2']:.3f}</b>. "
            'Karena itu kita membaca RMSE, MAE, dan R² bersama-sama.')
-        st.markdown('**6. Bias asumsi linearitas (Pearson vs Spearman vs Mutual Information)**')
+        st.markdown('#### 6. Bias asumsi linearitas (Pearson vs Spearman vs Mutual Information)')
         st.dataframe(A['korelasi'].round(4))
         top = A['korelasi']['Mutual Info (non-linear)'].idxmax()
         st.caption(f'Ketiga ukuran sepakat: {top} paling informatif. Mutual Information menangkap hubungan non-linear '
@@ -858,7 +1170,7 @@ def preprocessing():
             st.info(f'Selisih RMSE CV hanya {selisih:+.4f}, jadi indikator missing tidak memberi perbaikan berarti. '
                     'Pipeline tetap memakai imputasi median yang lebih sederhana.')
         st.caption('KNN memulihkan Lot Frontage lebih akurat daripada median (bagian 4), tetapi dampaknya pada model belum diuji karena '
-                   'KNN membutuhkan fitur bantu di dalam pipeline. Ini menjadi saran pengembangan.')
+                   'KNN membutuhkan fitur bantu di dalam pipeline.')
 
     with t4:
         sk = pd.DataFrame({
@@ -937,7 +1249,7 @@ def pca_page():
         c[3].metric('Varians PC1 + PC2', f'{evr[:2].sum() * 100:.1f}%')
         fig, ax = plt.subplots(figsize=(8, 3.5))
         x = np.arange(1, len(evr) + 1)
-        ax.bar(x, evr, color='#93c5fd', label='Varians per komponen')
+        ax.bar(x, evr, color='#60a5fa', label='Varians per komponen')
         ax.step(x, kum, where='mid', color='#0f766e', lw=2, label='Kumulatif')
         ax.axhline(target, color='#64748b', ls='--', lw=1, label=f'Target {target:.0%}')
         ax.axvline(k, color='#f59e0b', ls=':', lw=1.5)
@@ -990,6 +1302,7 @@ def modelling():
     num = NUM_SKEWED + NUM_COLINEAR
     vif = hitung_vif()
     kor = d[num].corr().abs().where(np.triu(np.ones((len(num), len(num))), 1).astype(bool))
+    st.info('Halaman ini membahas model **dasar** (11 fitur). Versi yang ditambah kualitas bangunan dan lingkungan ada di halaman **Pengembangan Model**.')
     st.subheader('Audit data dan pemilihan algoritma')
     c = st.columns(4)
     c[0].metric('Fitur numerik miring', f'{int((d[num].skew().abs() > 1).sum())} dari {len(num)}', help='|skewness| > 1')
@@ -1011,7 +1324,7 @@ def modelling():
     t1, t2, t3, t4 = st.tabs(['Validasi silang', 'Metrik evaluasi', 'Hasil data uji', 'Fitur penting'])
     with t1:
         tabel = h.rename(columns={'RMSE_std': 'RMSE std'})
-        st.dataframe(tabel.style.highlight_min(subset=['MAE', 'RMSE'], color='#bfdbfe').highlight_max(subset=['R2'], color='#bfdbfe')
+        st.dataframe(tabel.style.highlight_min(subset=['MAE', 'RMSE'], props='background-color:#134e4a;color:#ecfeff;font-weight:600').highlight_max(subset=['R2'], props='background-color:#134e4a;color:#ecfeff;font-weight:600')
                      .format({c: '{:.4f}' for c in tabel.columns if c != 'Model'}), hide_index=True)
         fig, ax = plt.subplots(figsize=(8, 3.4))
         ax.barh(h['Model'][::-1], h['RMSE'][::-1], xerr=h['RMSE_std'][::-1], color='#2563eb')
@@ -1032,7 +1345,7 @@ def modelling():
     with t3:
         ua = R['uji_all']
         st.write('Evaluasi pada data uji (20%). Pemilihan model tetap berdasarkan validasi silang, bukan berdasarkan tabel ini.')
-        st.dataframe(ua.style.highlight_max(subset=['R2'], color='#bfdbfe').highlight_min(subset=['MAE (USD)', 'RMSE (USD)', 'RMSE (log)'], color='#bfdbfe')
+        st.dataframe(ua.style.highlight_max(subset=['R2'], props='background-color:#134e4a;color:#ecfeff;font-weight:600').highlight_min(subset=['MAE (USD)', 'RMSE (USD)', 'RMSE (log)'], props='background-color:#134e4a;color:#ecfeff;font-weight:600')
                      .format({'R2': '{:.4f}', 'MAE (USD)': '${:,.0f}', 'RMSE (USD)': '${:,.0f}', 'RMSE (log)': '{:.4f}'}), hide_index=True)
         c = st.columns(4)
         c[0].metric('R²', f"{uji['r2']:.4f}")
@@ -1060,7 +1373,23 @@ def modelling():
         ax.set_xlabel('Kenaikan RMSE (log) saat fitur diacak')
         gaya(ax, 'Pentingnya fitur (permutation importance, data uji)')
         tampil_fig(fig)
-        st.caption('Semakin besar kenaikan galat saat sebuah fitur diacak, semakin penting fitur itu bagi model.')
+        st.caption('Model dasar (11 fitur). Semakin besar kenaikan galat saat sebuah fitur diacak, semakin penting fitur itu bagi model.')
+
+        st.divider()
+        B = eksperimen_lanjutan()
+        impb = B['imp']
+        kolb = impb.columns[1]
+        tambahan = NUM_ORD + CAT_LOK
+        fig, ax = plt.subplots(figsize=(8, 4.4))
+        ax.barh(impb['Fitur'][::-1], impb[kolb][::-1],
+                color=['#f59e0b' if f in tambahan else '#0f766e' for f in impb['Fitur'][::-1]])
+        ax.set_xlabel('Kenaikan RMSE (log) saat fitur diacak')
+        gaya(ax, f"Pentingnya fitur - model lanjutan 13 fitur ({B['best']})")
+        tampil_fig(fig)
+        top_t = impb[impb['Fitur'].isin(tambahan)].set_index('Fitur')[kolb]
+        st.caption('Model lanjutan (13 fitur): 11 fitur dasar (hijau) ditambah Overall Qual dan Neighborhood (oranye). '
+                   f"Dari dua fitur tambahan itu, {top_t.idxmax()} paling berpengaruh. "
+                   f"Grafik ini dihitung pada model terbaik versi lanjutan ({B['best']}), sehingga urutan fitur bisa berbeda dari grafik 11 fitur di atas.")
 
 
 GRID = {'model__learning_rate': [0.05, 0.1], 'model__max_iter': [200, 400], 'model__max_leaf_nodes': [15, 31]}
@@ -1135,12 +1464,131 @@ gs.fit(X_train, y_train)''', language='python')
             st.dataframe(G['tabel'].style.format({'RMSE CV (log)': '{:.4f}'}), hide_index=True)
 
 
+def pengembangan():
+    d = muat_data()
+    A = eksperimen()
+    B = eksperimen_lanjutan()
+    judul('Pengembangan Model', 'Pengembangan lanjutan: fitur kualitas dan lokasi, tuning lebih luas, nested cross-validation, dan pemantauan rentang data.')
+    ha, hb = A['hasil_cv'].set_index('Model'), B['hasil_cv'].set_index('Model')
+    ua, ub = A['uji_all'].set_index('Model'), B['uji_all'].set_index('Model')
+    t1, t2, t3, t4 = st.tabs(['Fitur kualitas & lokasi', 'Tuning lebih luas', 'Nested cross-validation', 'Pemantauan rentang'])
+
+    with t1:
+        r = d['Overall Qual'].corr(d[TARGET])
+        st.markdown('Model dasar hanya memakai 11 fitur ukuran dan zonasi. Model lanjutan menambah dua fitur yang sebelumnya belum dipakai:')
+        st.dataframe(pd.DataFrame([
+            ('Overall Qual', 'Numerik ordinal (1-10)', 'Imputasi median → StandardScaler', f'Korelasi dengan harga {r:.2f}'),
+            ('Neighborhood', f"Kategorikal ({d['Neighborhood'].nunique()} lingkungan)", 'Imputasi modus → One-Hot Encoding',
+             'Membedakan harga antarwilayah'),
+        ], columns=['Fitur tambahan', 'Tipe', 'Perlakuan', 'Alasan']), hide_index=True)
+        urut = list(daftar_model().keys())
+        tab = pd.DataFrame({
+            'RMSE CV dasar': ha['RMSE'], 'RMSE CV lanjutan': hb['RMSE'],
+            'R² uji dasar': ua['R2'], 'R² uji lanjutan': ub['R2'],
+            'MAE uji dasar (USD)': ua['MAE (USD)'], 'MAE uji lanjutan (USD)': ub['MAE (USD)']}).loc[urut]
+        tab['Penurunan RMSE CV (%)'] = (1 - tab['RMSE CV lanjutan'] / tab['RMSE CV dasar']) * 100
+        st.dataframe(tab.style.format({'RMSE CV dasar': '{:.4f}', 'RMSE CV lanjutan': '{:.4f}', 'R² uji dasar': '{:.4f}',
+                                      'R² uji lanjutan': '{:.4f}', 'MAE uji dasar (USD)': '${:,.0f}',
+                                      'MAE uji lanjutan (USD)': '${:,.0f}', 'Penurunan RMSE CV (%)': '{:.1f}%'}))
+        st.bar_chart(tab[['RMSE CV dasar', 'RMSE CV lanjutan']])
+        st.success(f"Semua enam model membaik. Model terbaik berdasarkan CV sekarang **{B['best']}** (RMSE CV {hb.loc[B['best'], 'RMSE']:.4f}), "
+                   f"dibanding model dasar terbaik **{A['best']}** ({ha.loc[A['best'], 'RMSE']:.4f}). "
+                   f"R² data uji naik dari {A['uji']['r2']:.3f} menjadi {B['uji']['r2']:.3f}.")
+        if B['best'] != A['best']:
+            st.info(f"Pemenang berganti dari {A['best']} ke {B['best']}: setelah kualitas dan lokasi masuk, hubungan harga yang dominan "
+                    'menjadi mudah ditangkap model linear terregularisasi. Pemilihan tetap berdasarkan validasi silang, bukan data uji.')
+        imp = B['imp']
+        kol = imp.columns[1]
+        fig, ax = plt.subplots(figsize=(8, 4))
+        ax.barh(imp['Fitur'][::-1], imp[kol][::-1], color=['#14b8a6' if f in NUM_ORD + CAT_LOK else '#60a5fa' for f in imp['Fitur'][::-1]])
+        ax.set_xlabel('Kenaikan RMSE (log) saat fitur diacak')
+        gaya(ax, f"Pentingnya fitur - model lanjutan {B['best']} (teal = fitur tambahan)")
+        tampil_fig(fig)
+
+    with t2:
+        st.markdown('**RandomizedSearch** mencoba kombinasi parameter acak dari rentang yang lebih luas daripada Grid Search sebelumnya, '
+                    'sehingga lebih efisien untuk ruang parameter yang besar. Dilakukan pada HistGradBoosting model lanjutan.')
+        st.dataframe(pd.DataFrame({
+            'Parameter': ['learning_rate', 'max_iter', 'max_leaf_nodes', 'min_samples_leaf', 'l2_regularization'],
+            'Distribusi': ['log-uniform 0,02 - 0,3', 'acak bulat 150 - 599', 'acak bulat 8 - 63', 'acak bulat 10 - 59', 'log-uniform 0,001 - 10'],
+        }), hide_index=True)
+        st.caption('20 kombinasi × 5 fold = 100 pelatihan pada data latih; data uji tidak disentuh.')
+        if st.button('Jalankan RandomizedSearch', type='primary', key='btn_rs'):
+            st.session_state['rs_jalan'] = True
+        if st.session_state.get('rs_jalan'):
+            G = jalankan_random()
+            st.success(f"Parameter terbaik: {G['params']}")
+            st.dataframe(pd.DataFrame({
+                'Metrik': ['RMSE CV (log)', 'R² data uji', 'MAE data uji (USD)', 'RMSE data uji (USD)'],
+                'HistGradBoosting bawaan (lanjutan)': [f"{hb.loc['HistGradBoosting', 'RMSE']:.4f}", f"{ub.loc['HistGradBoosting', 'R2']:.4f}",
+                                                       usd(ub.loc['HistGradBoosting', 'MAE (USD)']), usd(ub.loc['HistGradBoosting', 'RMSE (USD)'])],
+                'Setelah RandomizedSearch': [f"{G['cv']:.4f}", f"{G['r2']:.4f}", usd(G['mae']), usd(G['rmse'])],
+            }), hide_index=True)
+            selisih = hb.loc['HistGradBoosting', 'RMSE'] - G['cv']
+            st.info(('RMSE CV membaik cukup berarti' if selisih > 0.003 else 'Perbaikan RMSE CV sangat kecil')
+                    + f' ({selisih:+.4f}). ' + (f"Meski begitu {B['best']} tetap lebih baik di CV ({hb['RMSE'].min():.4f} vs {G['cv']:.4f}), "
+                                                 'jadi tuning ini tidak mengubah pemenang.' if hb['RMSE'].min() < G['cv'] else ''))
+            with st.expander('10 kombinasi terbaik'):
+                st.dataframe(G['tabel'].head(10).style.format({'learning_rate': '{:.4f}', 'l2_regularization': '{:.4f}', 'RMSE CV (log)': '{:.4f}'}),
+                             hide_index=True)
+        else:
+            st.info('Tekan tombol untuk menjalankan RandomizedSearch (sekitar 1-2 menit). Hasilnya disimpan di cache.')
+
+    with t3:
+        st.markdown('Pada validasi silang biasa, parameter dipilih dan dinilai pada lipatan yang sama sehingga hasilnya cenderung terlalu optimistis. '
+                    '**Nested cross-validation** memisahkannya: *loop luar* (5 fold) menilai performa, *loop dalam* (RandomizedSearch 3 fold) '
+                    'memilih parameter hanya dari data latih loop luar.')
+        st.code('''dalam = RandomizedSearchCV(pipeline, DIST, n_iter=6, cv=KFold(3), scoring='neg_root_mean_squared_error')
+hasil = cross_validate(dalam, X_train, y_train, cv=KFold(5), scoring=...)''', language='python')
+        if st.button('Jalankan nested cross-validation', type='primary', key='btn_nested'):
+            st.session_state['nested_jalan'] = True
+        if st.session_state.get('nested_jalan'):
+            N = jalankan_nested()
+            c = st.columns(3)
+            c[0].metric('RMSE (log) rata-rata', f"{N['rmse'].mean():.4f}")
+            c[1].metric('Simpangan baku antar fold', f"{N['rmse'].std():.4f}")
+            c[2].metric('R² rata-rata', f"{N['r2'].mean():.4f}")
+            st.dataframe(pd.DataFrame({'Fold': range(1, 6), 'RMSE (log)': N['rmse'], 'R²': N['r2']}).style.format(
+                {'RMSE (log)': '{:.4f}', 'R²': '{:.4f}'}), hide_index=True)
+            st.info(f"Estimasi nested RMSE {N['rmse'].mean():.4f} dengan simpangan baku {N['rmse'].std():.4f} antar fold, "
+                    f"artinya performa model berkisar sekitar ±{N['rmse'].std() / N['rmse'].mean() * 100:.0f}% tergantung pembagian data. "
+                    f"Pembanding: RMSE CV biasa HistGradBoosting lanjutan {hb.loc['HistGradBoosting', 'RMSE']:.4f}.")
+        else:
+            st.info('Tekan tombol untuk menjalankan nested cross-validation (sekitar 1-2 menit). Hasilnya disimpan di cache.')
+
+    with t4:
+        G = analisis_galat()
+        rg = G['ringkas']
+        st.markdown(f"Galat model lanjutan ({rg['model']}) pada data uji dianalisis menurut segmen harga dan menurut apakah rumah berada "
+                    '**di luar rentang umum data latih** (di bawah persentil 1 atau di atas persentil 99 pada salah satu fitur ukuran).')
+        c = st.columns(4)
+        c[0].metric('Rumah di luar rentang', f"{rg['n_luar']} dari {rg['n']}")
+        c[1].metric('MAE di luar rentang', usd(rg['mae_luar']), f"{rg['mae_luar'] / rg['mae_dalam']:.1f}x dibanding di dalam", delta_color='off')
+        c[2].metric('MAE di dalam rentang', usd(rg['mae_dalam']))
+        c[3].metric('Galat relatif luar vs dalam', f"{rg['rel_luar']:.1f}% vs {rg['rel_dalam']:.1f}%")
+        a, b = st.columns(2)
+        with a:
+            st.write('MAE (USD) per segmen harga aktual')
+            st.bar_chart(G['per_seg']['MAE (USD)'])
+        with b:
+            st.write('Galat relatif (%) per segmen harga aktual')
+            st.bar_chart(G['per_seg']['Galat relatif (%)'])
+        st.dataframe(G['per_seg'].style.format({'MAE (USD)': '${:,.0f}', 'Galat relatif (%)': '{:.1f}%'}))
+        with st.expander('Rentang fitur pada data latih'):
+            st.dataframe(G['rentang'].style.format('{:,.0f}'))
+        st.warning(f"Dalam dolar, galat di luar rentang sekitar {rg['mae_luar'] / rg['mae_dalam']:.1f} kali lebih besar, dan segmen rumah "
+                   f"termahal paling besar galatnya. Namun dalam persen, galatnya hampir sama ({rg['rel_luar']:.1f}% vs {rg['rel_dalam']:.1f}%): "
+                   'rumah mahal lebih sulit ditaksir secara absolut, bukan secara proporsional. Karena itu halaman Prediksi menampilkan '
+                   'peringatan bila isian berada di luar rentang umum.')
+
+
 def segmen(d, seg):
     q1, q3 = d[TARGET].quantile([0.25, 0.75])
     sub = {'murah': d[d[TARGET] <= q1], 'median': d, 'mahal': d[d[TARGET] >= q3]}[seg]
     nilai = {f: float(sub[f].median()) for f in NUM_SKEWED + NUM_COLINEAR}
-    for f in CAT_FEATURES:
+    for f in CAT_FEATURES + CAT_LOK:
         nilai[f] = sub[f].mode()[0]
+    nilai['Overall Qual'] = int(round(sub['Overall Qual'].median()))
     return nilai
 
 
@@ -1151,38 +1599,69 @@ def terapkan_profil(seg):
 
 def prediksi_satu():
     d = muat_data()
-    R = eksperimen()
+    A = eksperimen()
+    B = eksperimen_lanjutan()
+    G = analisis_galat()
     judul('Prediksi Harga Satu Rumah', 'Pilih model, isi spesifikasi rumah, lalu lihat estimasi harga beserta kisarannya.')
-    if 'in_Lot Area' not in st.session_state:
+    if 'in_Neighborhood' not in st.session_state:
         terapkan_profil('median')
-    st.markdown('#### 1. Model dan profil awal')
+    st.markdown('#### 1. Jenis model dan profil awal')
+    jenis = st.radio('Jenis model', ['Lanjutan (13 fitur: + kualitas bangunan & lingkungan)', 'Dasar (11 fitur)'], horizontal=True, key='ps_jenis')
+    lanjut = jenis.startswith('Lanjutan')
+    R = B if lanjut else A
+    fitur = USED_LANJUT if lanjut else USED
+    daftar = list(R['final_models'].keys())
     a, b = st.columns([1, 2])
-    nama = a.selectbox('Model', list(R['final_models'].keys()), index=list(R['final_models'].keys()).index(R['best']),
-                       help='Model dilatih ulang pada seluruh data bersih.', key='ps_model')
+    nama = a.selectbox('Model', daftar, index=daftar.index(R['best']), key=f'ps_model_{int(lanjut)}',
+                       help='Model dilatih ulang pada seluruh data bersih.')
     with b:
         st.write('Isi cepat dengan profil rumah:')
         t = st.columns(3)
-        t[0].button('Rumah murah (25% termurah)', on_click=terapkan_profil, args=('murah',), key='b_murah')
-        t[1].button('Rumah median', on_click=terapkan_profil, args=('median',), key='b_median')
-        t[2].button('Rumah mahal (25% termahal)', on_click=terapkan_profil, args=('mahal',), key='b_mahal')
+        t[0].button('Rumah murah', on_click=terapkan_profil, args=('murah',), key='b_murah',
+                    use_container_width=True, help='Nilai tipikal dari 25% rumah termurah')
+        t[1].button('Rumah median', on_click=terapkan_profil, args=('median',), key='b_median',
+                    use_container_width=True, help='Nilai tipikal seluruh rumah')
+        t[2].button('Rumah mahal', on_click=terapkan_profil, args=('mahal',), key='b_mahal',
+                    use_container_width=True, help='Nilai tipikal dari 25% rumah termahal')
 
     st.markdown('#### 2. Spesifikasi rumah')
     kol = st.columns(3)
-    for i, f in enumerate(NUM_SKEWED + NUM_COLINEAR):
+    def isian_num(wadah, f):
         lo, hi = BATAS[f]
-        kol[i % 3].number_input(LABEL_ID[f], min_value=lo, max_value=hi, step=1.0, format='%.0f', key='in_' + f)
-    for i, f in enumerate(CAT_FEATURES):
-        kol[(len(NUM_SKEWED + NUM_COLINEAR) + i) % 3].selectbox(
-            LABEL_ID[f], sorted(d[f].unique()), format_func=tampil_opsi(f), key='in_' + f)
+        wadah.number_input(LABEL_ID[f], min_value=lo, max_value=hi, step=1.0, format='%.0f', key='in_' + f)
+
+    def isian_kat(wadah, f, aktif=True):
+        wadah.selectbox(LABEL_ID[f], sorted(d[f].unique()), format_func=tampil_opsi(f), key='in_' + f, disabled=not aktif)
+
+    # Tata letak: 3 kolom, setiap baris terisi penuh (3 + 3 + 3 + 3 + 1 baris penuh = 13 isian)
+    r1, r2, r3, r4 = st.columns(3), st.columns(3), st.columns(3), st.columns(3)
+    for kolom, f in zip(r1, ['Lot Area', 'Lot Frontage', 'Mas Vnr Area']):
+        isian_num(kolom, f)
+    for kolom, f in zip(r2, ['Gr Liv Area', '1st Flr SF', '2nd Flr SF']):
+        isian_num(kolom, f)
+    isian_num(r3[0], 'Total Bsmt SF')
+    isian_num(r3[1], 'Garage Area')
+    r3[2].slider(LABEL_ID['Overall Qual'], 1, 10, key='in_Overall Qual', disabled=not lanjut)
+    for kolom, f in zip(r4, ['MS Zoning', 'Street', 'Central Air']):
+        isian_kat(kolom, f)
+    isian_kat(st, 'Neighborhood', aktif=lanjut)
+    if not lanjut:
+        st.caption('Kualitas Bangunan dan Lingkungan tidak aktif karena tidak dipakai model dasar (11 fitur).')
 
     st.markdown('#### 3. Hasil estimasi')
     if not st.button('Estimasi harga', type='primary', key='b_estimasi'):
         st.info('Atur spesifikasi di atas, lalu tekan **Estimasi harga**.')
         st.stop()
-    v = {f: st.session_state['in_' + f] for f in USED}
+    v = {f: st.session_state['in_' + f] for f in USED_LANJUT}
     if abs(v['Gr Liv Area'] - (v['1st Flr SF'] + v['2nd Flr SF'])) > 300:
         st.warning('Luas Area Hunian (Gr Liv Area) biasanya mendekati Luas Lantai 1 + Luas Lantai 2. Periksa kembali isian Anda.')
-    baru = pd.DataFrame([v])[USED]
+    rg = G['rentang']
+    luar = [f for f in NUM_SKEWED + NUM_COLINEAR if not (rg.loc[f, 'Persentil 1'] <= v[f] <= rg.loc[f, 'Persentil 99'])]
+    if luar:
+        st.warning('Isian berikut berada di luar rentang umum data latih (persentil 1-99): '
+                   + ', '.join(LABEL_ID[f].split(' - ')[0] for f in luar)
+                   + '. Galat dalam dolar cenderung lebih besar pada rumah seperti ini, jadi anggap estimasi sebagai perkiraan kasar.')
+    baru = pd.DataFrame([v])[fitur]
     harga = float(np.expm1(R['final_models'][nama].predict(baru))[0])
     mae = float(R['uji_all'].loc[R['uji_all']['Model'] == nama, 'MAE (USD)'].iloc[0])
     persen = float((d[TARGET] < harga).mean() * 100)
@@ -1191,20 +1670,28 @@ def prediksi_satu():
     c[1].metric('Kisaran (± MAE data uji)', f'{usd(max(harga - mae, 0))} - {usd(harga + mae)}')
     c[2].metric('Posisi harga', f'Persentil ke-{persen:.0f}')
     st.progress(min(persen / 100, 1.0), text=f'Lebih mahal dari {persen:.0f}% rumah di dataset')
-    st.caption(f'Model {nama} dilatih ulang pada seluruh data bersih. Estimasi ini bukan penilaian (appraisal) resmi.')
+    st.caption(f"Model {nama} ({'lanjutan' if lanjut else 'dasar'}) dilatih ulang pada seluruh data bersih. "
+               'Estimasi ini bukan penilaian (appraisal) resmi.')
 
 
 def prediksi_massal():
     d = muat_data()
-    R = eksperimen()
+    A = eksperimen()
+    B = eksperimen_lanjutan()
     judul('Prediksi Massal (CSV)', 'Unggah file CSV berisi banyak rumah, lalu unduh hasil prediksinya.')
-    with st.expander('Format berkas yang diterima'):
-        st.markdown(f"- Wajib memuat **{len(USED)} kolom** dengan nama persis seperti pada AmesHousing.csv: {', '.join(USED)}.\n"
+    jenis = st.radio('Jenis model', ['Lanjutan (13 fitur)', 'Dasar (11 fitur)'], horizontal=True, key='pm_jenis')
+    lanjut = jenis.startswith('Lanjutan')
+    R = B if lanjut else A
+    fitur = USED_LANJUT if lanjut else USED
+    with st.expander('Format berkas yang diterima', expanded=True):
+        st.markdown(f"- Wajib memuat **{len(fitur)} kolom** dengan nama persis seperti pada AmesHousing.csv: {', '.join(fitur)}.\n"
                     '- Kolom lain (misalnya `SalePrice`) opsional. Jika `SalePrice` ada, galat terhadap harga asli ikut dihitung.\n'
+                    '- Sel `Lot Frontage` boleh kosong; akan diimputasi di dalam pipeline.\n'
                     '- Pemisah koma, nilai desimal memakai titik.')
-        st.download_button('Unduh contoh CSV (10 baris)', d[USED + [TARGET]].head(10).to_csv(index=False).encode('utf-8'),
+        st.download_button('Unduh contoh CSV (10 baris)', d[USED_LANJUT + [TARGET]].head(10).to_csv(index=False).encode('utf-8'),
                            file_name='contoh_ames.csv', mime='text/csv')
-    nama = st.selectbox('Model', list(R['final_models'].keys()), index=list(R['final_models'].keys()).index(R['best']), key='pm_model')
+    daftar = list(R['final_models'].keys())
+    nama = st.selectbox('Model', daftar, index=daftar.index(R['best']), key=f'pm_model_{int(lanjut)}')
     file = st.file_uploader('Unggah file CSV', type='csv')
     contoh = st.checkbox('Tidak punya file? Pakai 300 baris contoh dari dataset')
     if file is not None:
@@ -1215,12 +1702,13 @@ def prediksi_massal():
     else:
         st.info('Unggah file CSV atau centang contoh data untuk memulai.')
         st.stop()
-    kurang = [k for k in USED if k not in data.columns]
+    kurang = [k for k in fitur if k not in data.columns]
     if kurang:
-        st.error(f'Kolom berikut tidak ditemukan: {kurang}')
+        st.error(f'Kolom berikut tidak ditemukan: {kurang}. '
+                 + ('Pilih jenis model **Dasar** bila file Anda tidak memuat Overall Qual dan Neighborhood.' if lanjut else ''))
         st.stop()
     hasil = data.copy()
-    hasil['Prediksi SalePrice (USD)'] = np.expm1(R['final_models'][nama].predict(data[USED])).round(0)
+    hasil['Prediksi SalePrice (USD)'] = np.expm1(R['final_models'][nama].predict(data[fitur])).round(0)
     p = hasil['Prediksi SalePrice (USD)']
     c = st.columns(4)
     c[0].metric('Jumlah rumah', f'{len(hasil):,}')
@@ -1244,49 +1732,124 @@ def prediksi_massal():
 
 def kesimpulan():
     d = muat_data()
-    R = eksperimen()
+    A = eksperimen()
+    B = eksperimen_lanjutan()
     S = siapkan(d)
     M = analisis_missing()
+    G = analisis_galat()
     evr, _ = info_pca()
-    h, uji, imp = R['hasil_cv'], R['uji'], R['imp']
     vif = hitung_vif()
-    judul('Kesimpulan & Saran', 'Ringkasan temuan, rekomendasi, dan keterbatasan.')
-    top3 = ', '.join(imp['Fitur'].head(3))
-    persen_mae = uji['mae_usd'] / d[TARGET].mean() * 100
+    ha, hb = A['hasil_cv'], B['hasil_cv']
+    ua, ub = A['uji'], B['uji']
+    judul('Kesimpulan', 'Ringkasan temuan dan keterbatasan.')
+    top3 = ', '.join(B['imp']['Fitur'].head(3))
     st.subheader('Kesimpulan')
-    a, b = st.columns(2)
-    with a:
-        kartu(f"<b>1. Model terbaik: {R['best']}.</b> RMSE CV {h.loc[0, 'RMSE']:.4f} dan R² CV {h.loc[0, 'R2']:.3f}. "
-              'Selisihnya dengan model lain kecil.', 'sesudah')
-        kartu(f"<b>3. Fitur paling berpengaruh:</b> {top3}.", 'sesudah')
-        kartu(f"<b>5. Data hilang</b> pada {len(M['kosong'])} kolom ditangani dengan imputasi di dalam pipeline sehingga "
-              f"100% baris terjaga (listwise deletion hanya menyisakan {M['n_sub_dropna']:,} dari {len(d):,}).", 'sesudah')
-    with b:
-        kartu(f"<b>2. Performa data uji:</b> R² {uji['r2']:.3f}, MAE {usd(uji['mae_usd'])} (sekitar {persen_mae:.0f}% dari harga "
-              f"rata-rata), RMSE {usd(uji['rmse_usd'])}.", 'sesudah')
-        kartu(f"<b>4. PCA</b> memadatkan {len(NUM_COLINEAR)} fitur kolinear (VIF tertinggi {vif.max():.0f}) menjadi "
-              f"{n_komponen(evr, 0.95)} komponen dengan 95% varians.", 'sesudah')
-        kartu(f"<b>6. Persiapan data:</b> {len(S['anomali'])} anomali dibuang dan target di-log1p "
-              f"(skewness {d[TARGET].skew():.2f} → {np.log1p(d[TARGET]).skew():.2f}).", 'sesudah')
-    st.subheader('Perbandingan ringkas enam model (5-fold CV)')
-    st.dataframe(h[['Model', 'MAE', 'RMSE', 'R2']].round(4), hide_index=True)
     c1, c2 = st.columns(2)
     with c1:
-        st.subheader('Saran')
-        kor_q = d['Overall Qual'].corr(d[TARGET])
-        st.markdown(
-            f"- **Tambahkan fitur kualitas dan lokasi.** `Overall Qual` berkorelasi {kor_q:.2f} dengan harga dan `Neighborhood` "
-            'membedakan harga antarwilayah, tetapi keduanya belum dipakai model.\n'
-            '- **Tuning lebih luas** (RandomizedSearch) dan **nested cross-validation** untuk estimasi yang lebih stabil.\n'
-            '- **Pantau rumah di luar rentang data latih**, karena galat cenderung membesar di sana.\n'
-            '- **Bungkus model sebagai REST API** agar dapat dipakai aplikasi lain.')
+        kartu(f"<b>1. Model dasar (11 fitur):</b> {A['best']} terbaik di CV (RMSE log {ha.loc[0, 'RMSE']:.4f}). Pada data uji "
+              f"R² {ua['r2']:.3f}, MAE {usd(ua['mae_usd'])}, RMSE {usd(ua['rmse_usd'])}.", 'sesudah')
+        ganti_pemenang = f" Pemenang berganti dari {A['best']} ke {B['best']}." if A['best'] != B['best'] else ''
+        kartu(f"<b>2. Menambah kualitas bangunan dan lingkungan</b> menurunkan RMSE CV terbaik dari {ha.loc[0, 'RMSE']:.4f} menjadi "
+              f"{hb.loc[0, 'RMSE']:.4f}; pada data uji R² naik ke {ub['r2']:.3f}, MAE turun ke {usd(ub['mae_usd'])}, RMSE {usd(ub['rmse_usd'])}."
+              f"{ganti_pemenang} Fitur paling berpengaruh: {top3}.", 'sesudah')
+        if st.session_state.get('rs_jalan'):
+            Gr = jalankan_random()
+            kartu(f"<b>3. RandomizedSearch</b> pada HistGradBoosting lanjutan menurunkan RMSE CV dari "
+                  f"{hb.set_index('Model').loc['HistGradBoosting', 'RMSE']:.4f} menjadi {Gr['cv']:.4f} (perbaikan kecil).", 'sesudah')
+        else:
+            kartu('<b>3. RandomizedSearch</b> belum dijalankan. Jalankan di halaman Pengembangan Model agar hasilnya muncul di sini.', 'info')
+        if st.session_state.get('nested_jalan'):
+            N = jalankan_nested()
+            kartu(f"<b>4. Nested cross-validation:</b> RMSE log {N['rmse'].mean():.4f} dengan simpangan baku {N['rmse'].std():.4f} antar fold, "
+                  'yaitu estimasi performa yang tidak bias oleh pemilihan parameter.', 'sesudah')
+        else:
+            kartu('<b>4. Nested cross-validation</b> belum dijalankan. Jalankan di halaman Pengembangan Model agar hasilnya muncul di sini.', 'info')
     with c2:
-        st.subheader('Keterbatasan')
-        st.markdown(
-            f"- Data hanya dari satu kota pada {int(d['Yr Sold'].min())}-{int(d['Yr Sold'].max())}; belum tentu berlaku di tempat atau waktu lain.\n"
-            '- Model memakai 11 fitur dan memprediksi **kemungkinan harga**, bukan penilaian resmi.\n'
-            '- Evaluasi memakai satu kali split; hasil dapat sedikit berubah pada split atau versi library lain.')
+        kartu(f"<b>5. Data hilang</b> pada {len(M['kosong'])} kolom ditangani dengan imputasi di dalam pipeline sehingga 100% baris terjaga "
+              f"(listwise deletion hanya menyisakan {M['n_sub_dropna']:,} dari {len(d):,}).", 'sesudah')
+        kartu(f"<b>6. PCA</b> memadatkan {len(NUM_COLINEAR)} fitur kolinear (VIF tertinggi {vif.max():.0f}) menjadi {n_komponen(evr, 0.95)} "
+              'komponen dengan 95% varians, terutama untuk menghilangkan redundansi.', 'sesudah')
+        kartu(f"<b>7. Persiapan data:</b> {len(S['anomali'])} anomali dibuang dan target di-log1p "
+              f"(skewness {d[TARGET].skew():.2f} → {np.log1p(d[TARGET]).skew():.2f}).", 'sesudah')
+        rg = G['ringkas']
+        kartu(f"<b>8. Rumah di luar rentang data latih</b> memiliki MAE {rg['mae_luar'] / rg['mae_dalam']:.1f} kali lebih besar dalam dolar "
+              f"({usd(rg['mae_luar'])} vs {usd(rg['mae_dalam'])}), tetapi galat relatifnya hampir sama ({rg['rel_luar']:.1f}% vs {rg['rel_dalam']:.1f}%).", 'sesudah')
+    st.subheader('Perbandingan ringkas enam model: dasar vs lanjutan')
+    urut = list(daftar_model().keys())
+    tab = pd.DataFrame({
+        'RMSE CV dasar': ha.set_index('Model')['RMSE'], 'RMSE CV lanjutan': hb.set_index('Model')['RMSE'],
+        'R² CV dasar': ha.set_index('Model')['R2'], 'R² CV lanjutan': hb.set_index('Model')['R2']}).loc[urut]
+    st.dataframe(tab.round(4))
+    st.subheader('Keterbatasan')
+    st.markdown(
+        f"- Data hanya dari satu kota pada {int(d['Yr Sold'].min())}-{int(d['Yr Sold'].max())}; belum tentu berlaku di tempat atau waktu lain.\n"
+        '- Model memprediksi **kemungkinan harga** dari 11-13 fitur, bukan penilaian resmi, dan tidak memuat faktor di luar data seperti kondisi pasar.\n'
+        '- Hasil data uji adalah satu kali pengukuran pada satu pembagian data; nested CV menunjukkan performa dapat bergeser antar fold.\n'
+        '- Galat dalam dolar membesar pada rumah mahal dan rumah di luar rentang data latih.\n'
+        '- Hasil dapat sedikit berbeda pada versi library atau random state lain.')
     st.warning('Website ini dibuat untuk keperluan pembelajaran dan bukan pengganti penilai properti profesional.')
+
+
+def referensi():
+    judul('Referensi & Penyusun', 'Identitas penyusun, sumber data, sumber teori, serta alat yang dipakai pada website ini.')
+
+    # A. Penyusun
+    st.header('A. Penyusun')
+    st.dataframe(pd.DataFrame([
+        ('Fajar Ramadhan', '241011400419'),
+        ('Nofal Nurfadilah', '241011402283'),
+        ('Syafiq Maulana', '241011401965'),
+    ], columns=['Nama', 'NIM']), hide_index=True)
+    st.markdown(
+        '- **Kelompok:** 7\n'
+        '- **Program studi:** Teknik Informatika, Universitas Pamulang\n'
+        '- **Mata kuliah:** Machine Learning\n'
+        '- **Dosen pengampu:** Farizi Ilham, S.Kom., M.Kom\n'
+        '- **Tahun:** 2026')
+
+    # B. Sumber data
+    st.header('B. Sumber Data')
+    st.markdown(
+        '- **Berkas:** `AmesHousing.csv`, diunduh dari Kaggle (diunggah oleh pengguna **Kozue**, sekitar 3 tahun lalu).\n'
+        '- **Publikasi pembuat dataset:** De Cock, D. (2011). *Ames, Iowa: Alternative to the Boston Housing Data as an '
+        'End of Semester Regression Project*. Journal of Statistics Education, 19(3).')
+
+    # C. Sumber teori dan metode
+    st.header('C. Sumber Teori dan Metode')
+    st.markdown(
+        '**Buku / modul**\n'
+        '- Tholib, A., M.Kom. *Implementasi Algoritma Machine Learning Berbasis WEB dengan Framework Streamlit* '
+        '(modul Streamlit yang menjadi acuan pembuatan website ini).\n'
+        '- Richards, T. (2023). *Streamlit for Data Science: Create Interactive Data Apps in Python* (edisi ke-2). Packt Publishing.\n\n'
+        '**Materi perkuliahan**\n'
+        '- Materi CRISP-DM dan PCA dari dosen pengampu, Farizi Ilham, S.Kom., M.Kom (Machine Learning, 2026).\n\n'
+        '**Dokumentasi library**\n'
+        '- Dokumentasi resmi Streamlit, scikit-learn, pandas, NumPy, SciPy, dan Matplotlib.')
+
+    # D. Alat dan library
+    st.header('D. Alat dan Library')
+    st.dataframe(pd.DataFrame([
+        ('Python', 'Bahasa pemrograman utama'),
+        ('Streamlit', 'Kerangka website interaktif'),
+        ('pandas', 'Pengolahan dan analisis data tabel'),
+        ('NumPy', 'Komputasi numerik'),
+        ('SciPy', 'Statistik dan distribusi parameter'),
+        ('scikit-learn', 'Pipeline, PCA, model regresi, validasi silang'),
+        ('Matplotlib', 'Visualisasi'),
+    ], columns=['Alat', 'Fungsi']), hide_index=True)
+
+    # E. Karya kelompok
+    st.header('E. Karya Kelompok')
+    st.markdown(
+        'Lampiran berikut adalah hasil kerja kelompok (bukan pustaka):\n'
+        '- `ames_crispdm.ipynb`\n'
+        '- `AmesHouse.ipynb`\n'
+        '- `PCA_AmesHousing.ipynb`\n'
+        '- Presentasi kelompok')
+
+    # Kontak
+    st.header('Kontak')
+    st.markdown(f'Pertanyaan tentang website ini dapat dikirim ke **[{EMAIL_KONTAK}](mailto:{EMAIL_KONTAK})**.')
 
 
 # ----------------------------------------------------------------------
@@ -1294,7 +1857,7 @@ def kesimpulan():
 # ----------------------------------------------------------------------
 if not os.path.exists(DATA_FILE):
     st.title('Estimasi Harga Rumah Ames Housing')
-    st.error(f'Berkas {DATA_FILE} tidak ditemukan. Letakkan di folder yang sama dengan app_ames.py, lalu muat ulang.')
+    st.error(f'Berkas {DATA_FILE} tidak ditemukan. Letakkan di folder yang sama dengan streamlit_app.py, lalu muat ulang.')
     st.stop()
 
 PAGES.update({
@@ -1306,16 +1869,21 @@ PAGES.update({
     'pca': st.Page(pca_page, title='Reduksi Dimensi (PCA)', icon=':material/scatter_plot:'),
     'model': st.Page(modelling, title='Modelling & Evaluasi', icon=':material/model_training:'),
     'optimasi': st.Page(optimasi, title='Optimasi Model', icon=':material/tune:'),
+    'pengembangan': st.Page(pengembangan, title='Pengembangan Model', icon=':material/rocket_launch:'),
     'prediksi': st.Page(prediksi_satu, title='Prediksi Satu Rumah', icon=':material/home_work:'),
     'massal': st.Page(prediksi_massal, title='Prediksi Massal (CSV)', icon=':material/upload_file:'),
-    'kesimpulan': st.Page(kesimpulan, title='Kesimpulan & Saran', icon=':material/task_alt:'),
+    'kesimpulan': st.Page(kesimpulan, title='Kesimpulan', icon=':material/task_alt:'),
+    'referensi': st.Page(referensi, title='Referensi & Penyusun', icon=':material/menu_book:'),
 })
-halaman = st.navigation({
+MENU = {
     'Pengantar': [PAGES['beranda'], PAGES['dashboard'], PAGES['dataset'], PAGES['eda']],
     'Persiapan Data': [PAGES['prep'], PAGES['pca']],
-    'Pemodelan': [PAGES['model'], PAGES['optimasi']],
+    'Pemodelan': [PAGES['model'], PAGES['optimasi'], PAGES['pengembangan']],
     'Penerapan': [PAGES['prediksi'], PAGES['massal'], PAGES['kesimpulan']],
-})
+    'Informasi': [PAGES['referensi']],
+}
+try:
+    halaman = st.navigation(MENU, expanded=True)   # semua halaman selalu tampil
+except TypeError:                                   # Streamlit versi lama tanpa parameter expanded
+    halaman = st.navigation(MENU)
 halaman.run()
-st.sidebar.divider()
-st.sidebar.caption('Tugas Machine Learning - Kelompok 7  \nInformatika, Universitas Pamulang')
