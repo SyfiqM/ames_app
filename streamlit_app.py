@@ -1810,7 +1810,7 @@ def referensi():
     # B. Sumber data
     st.header('B. Sumber Data')
     st.markdown(
-        '- **Berkas:** `AmesHousing.csv`, diunduh dari Kaggle (diunggah oleh pengguna **Kozue**, sekitar 3 tahun lalu).\n'
+        '- **Berkas:** `AmesHousing.csv`, diunduh dari Kaggle (diunggah oleh pengguna **Kozue**, 2023).\n'
         '- **Publikasi pembuat dataset:** De Cock, D. (2011). *Ames, Iowa: Alternative to the Boston Housing Data as an '
         'End of Semester Regression Project*. Journal of Statistics Education, 19(3).')
 
