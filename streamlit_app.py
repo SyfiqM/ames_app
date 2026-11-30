@@ -11,7 +11,21 @@
 #             setelah itu hasilnya disimpan di cache.
 #  Tampilan : otomatis mengikuti tema dark/light Streamlit, termasuk saat tema diganti
 #             lewat menu Settings (dideteksi di browser lewat JavaScript kecil).
+#
+#  Struktur file (urutan dari atas ke bawah):
+#    1. Import library
+#    2. Tema dan CSS (dark/light)
+#    3. Konstanta fitur, label, dan kamus data
+#    4. Fungsi bantu tampilan (kartu, judul, grafik)
+#    5. Data dan pipeline machine learning (preprocessing, model, cache)
+#    6. Fungsi analisis (EDA, missing value, PCA, galat)
+#    7. Halaman-halaman website (satu fungsi = satu halaman)
+#    8. Navigasi sidebar
 # ======================================================================
+
+# ----------------------------------------------------------------------
+# 1. Import library
+# ----------------------------------------------------------------------
 import os
 import time
 
@@ -21,6 +35,8 @@ import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 
+# Backend 'Agg' = matplotlib menggambar ke gambar (tanpa jendela), cocok untuk server Streamlit.
+# Karena itu import pyplot dan sklearn ditaruh setelah baris ini (diberi tanda noqa E402 untuk linter).
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt  # noqa: E402
 from scipy import stats  # noqa: E402
@@ -42,30 +58,35 @@ from sklearn.svm import SVR  # noqa: E402
 from sklearn.tree import DecisionTreeRegressor  # noqa: E402
 
 # ----------------------------------------------------------------------
-# Tema: mengikuti mode dark/light Streamlit
+# 2. Tema: mengikuti mode dark/light Streamlit
 # ----------------------------------------------------------------------
+# set_page_config harus menjadi perintah Streamlit pertama yang dijalankan.
 st.set_page_config(page_title='Estimasi Harga Rumah Ames', page_icon='🏠', layout='wide')
 
 
 def tema_aktif():
     """Mengembalikan 'dark' atau 'light' sesuai tema yang sedang dipakai Streamlit."""
+    # Cara 1: baca tema langsung dari konteks Streamlit (tersedia di versi terbaru)
     try:
         t = st.context.theme.type          # Streamlit >= 1.46
         if t in ('dark', 'light'):
             return t
     except Exception:
         pass
+    # Cara 2 (cadangan): baca dari opsi konfigurasi theme.base
     try:
         b = st.get_option('theme.base')
         if b in ('dark', 'light'):
             return b
     except Exception:
         pass
+    # Jika keduanya gagal, anggap tema gelap
     return 'dark'
 
 
 TEMA = tema_aktif()
 
+# Palet warna untuk masing-masing tema; dipakai sebagai variabel CSS (--accent, --card, dst.)
 PALET = {
     'dark': dict(
         accent='#14b8a6', accent_text='#5eead4', blue='#3b82f6', blue_text='#93c5fd',
@@ -88,6 +109,7 @@ P = PALET[TEMA]
 
 
 def css_vars(p):
+    """Mengubah dictionary palet menjadi deretan variabel CSS (--nama:nilai;)."""
     return (f"--accent:{p['accent']};--accent-text:{p['accent_text']};--blue:{p['blue']};--blue-text:{p['blue_text']};"
             f"--amber:{p['amber']};--amber-text:{p['amber_text']};--muted:{p['muted']};--line:{p['line']};--card:{p['card']};"
             f"--m-top:{p['m_top']};--m-bot:{p['m_bot']};--shadow:{p['shadow']};--glow1:{p['glow1']};--glow2:{p['glow2']};"
@@ -115,6 +137,7 @@ plt.rcParams.update({
     'xtick.major.size': 0, 'ytick.major.size': 0, 'savefig.dpi': 160,
 })
 
+# CSS utama: tampilan kartu metrik, hero beranda, tab, sidebar, tombol, tabel, dsb.
 CSS_UTAMA = '''
 @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
 html{scroll-behavior:smooth}
@@ -223,12 +246,14 @@ div[data-baseweb="select"]>div:focus-within,div[data-baseweb="input"]:focus-with
   *{animation:none !important;transition:none !important}
 }
 '''
+# CSS tambahan: menyembunyikan iframe pendeteksi tema (tinggi 0) agar tidak memakan ruang
 CSS_EKSTRA = '''
 /* iframe pendeteksi tema tidak boleh memakai ruang di halaman */
 div[data-testid="stElementContainer"]:has(iframe[height="0"]),
 div.element-container:has(iframe[height="0"]){position:absolute;width:0;height:0;overflow:hidden;margin:0;padding:0}
 '''
 
+# Menyuntikkan seluruh CSS ke halaman (unsafe_allow_html wajib agar tag <style> dirender)
 st.markdown(f'<style>{CSS_VAR}{CSS_UTAMA}{CSS_EKSTRA}</style>', unsafe_allow_html=True)
 
 # Pendeteksi tema di browser: membaca warna teks aplikasi (gelap = tema light, terang = tema dark)
@@ -255,25 +280,30 @@ JS_TEMA = r"""
 })();
 </script>
 """
+# Menjalankan skrip pendeteksi tema di iframe tak terlihat; jika gagal, tampilan tetap jalan memakai tema dari Python
 try:
     components.html(JS_TEMA, height=0)
 except Exception:
     pass
 
 # ----------------------------------------------------------------------
-# Konstanta (pipeline mengikuti ames_crispdm.ipynb)
+# 3. Konstanta (pipeline mengikuti ames_crispdm.ipynb)
 # ----------------------------------------------------------------------
 DATA_FILE = 'AmesHousing.csv'
-TARGET = 'SalePrice'
+TARGET = 'SalePrice'                # kolom yang diprediksi (harga jual rumah)
 EMAIL_KONTAK = 'syfiqmaulana1230@gmail.com'
-NUM_SKEWED = ['Lot Area', 'Lot Frontage', 'Mas Vnr Area']
-NUM_COLINEAR = ['Gr Liv Area', 'Total Bsmt SF', '1st Flr SF', '2nd Flr SF', 'Garage Area']
-CAT_FEATURES = ['MS Zoning', 'Street', 'Central Air']
+
+# Pengelompokan fitur model dasar (11 fitur):
+NUM_SKEWED = ['Lot Area', 'Lot Frontage', 'Mas Vnr Area']                                # numerik miring -> log1p + RobustScaler
+NUM_COLINEAR = ['Gr Liv Area', 'Total Bsmt SF', '1st Flr SF', '2nd Flr SF', 'Garage Area']  # saling berkorelasi -> scaling + PCA
+CAT_FEATURES = ['MS Zoning', 'Street', 'Central Air']                                    # kategorikal -> One-Hot Encoding
 USED = NUM_SKEWED + NUM_COLINEAR + CAT_FEATURES
 NUM_ORD = ['Overall Qual']          # tambahan model lanjutan: kualitas bangunan
 CAT_LOK = ['Neighborhood']          # tambahan model lanjutan: lokasi
-USED_LANJUT = USED + NUM_ORD + CAT_LOK
-NUM_ALL = NUM_SKEWED + NUM_COLINEAR + ['Overall Qual', 'Year Built']
+USED_LANJUT = USED + NUM_ORD + CAT_LOK                                                   # model lanjutan (13 fitur)
+NUM_ALL = NUM_SKEWED + NUM_COLINEAR + ['Overall Qual', 'Year Built']                     # daftar fitur numerik untuk halaman EDA
+
+# Batas (min, maks) isian angka pada halaman Prediksi agar input tidak ekstrem/tidak masuk akal
 BATAS = {'Lot Area': (1000.0, 250000.0), 'Lot Frontage': (0.0, 400.0), 'Mas Vnr Area': (0.0, 2000.0),
          'Gr Liv Area': (300.0, 6500.0), 'Total Bsmt SF': (0.0, 6500.0), '1st Flr SF': (300.0, 5500.0),
          '2nd Flr SF': (0.0, 2500.0), 'Garage Area': (0.0, 1600.0)}
@@ -294,6 +324,7 @@ LABEL_ID = {
     'Overall Qual': 'Kualitas Bangunan - Overall Qual (1-10)',
     'Neighborhood': 'Lingkungan - Neighborhood',
 }
+# Terjemahan kode kategori dataset (misal 'RL') menjadi keterangan bahasa Indonesia untuk pilihan dropdown
 OPSI_ID = {
     'MS Zoning': {'RL': 'Permukiman kepadatan rendah', 'RM': 'Permukiman kepadatan sedang', 'RH': 'Permukiman kepadatan tinggi',
                   'FV': 'Permukiman Floating Village', 'C (all)': 'Komersial', 'A (agr)': 'Pertanian', 'I (all)': 'Industri'},
@@ -311,10 +342,12 @@ OPSI_ID = {
 
 
 def tampil_opsi(fitur):
+    """Membuat fungsi format untuk selectbox: kode 'RL' tampil sebagai 'Permukiman kepadatan rendah (RL)'."""
     peta = OPSI_ID[fitur]
     return lambda v: f'{peta[v]} ({v})' if v in peta else str(v)
 
 
+# Kamus data: daftar 11 fitur model dasar beserta kelompok dan artinya (ditampilkan di halaman Tentang Dataset)
 KAMUS = pd.DataFrame([
     ('Lot Area', 'Numerik (skewed)', 'Luas lahan (sqft)'),
     ('Lot Frontage', 'Numerik (skewed)', 'Panjang sisi lahan yang menghadap jalan (feet)'),
@@ -330,25 +363,33 @@ KAMUS = pd.DataFrame([
 ], columns=['Fitur', 'Kelompok', 'Arti'])
 
 
+# ----------------------------------------------------------------------
+# 4. Fungsi bantu tampilan dan perhitungan kecil
+# ----------------------------------------------------------------------
 def usd(x):
+    """Format angka menjadi dolar, misalnya 180000 -> '$180,000'."""
     return f'${x:,.0f}'
 
 
 def rmse_fn(a, b):
+    """Root Mean Squared Error antara nilai aktual (a) dan prediksi (b)."""
     return float(np.sqrt(mean_squared_error(a, b)))
 
 
 def judul(teks, sub):
+    """Judul halaman (title) beserta keterangan singkat di bawahnya."""
     st.title(teks)
     st.caption(sub)
 
 
 def tampil_fig(fig):
+    """Menampilkan grafik matplotlib di Streamlit lalu menutupnya agar memori tidak menumpuk."""
     st.pyplot(fig)
     plt.close(fig)
 
 
 def gaya(ax, title=None):
+    """Merapikan tampilan sumbu grafik matplotlib (hilangkan garis atas/kanan, warna garis abu, judul tebal)."""
     for s in ('top', 'right'):
         ax.spines[s].set_visible(False)
     for s in ('left', 'bottom'):
@@ -360,11 +401,13 @@ def gaya(ax, title=None):
 
 
 def kartu(isi, jenis='info', tag=None):
+    """Kotak keterangan berwarna. jenis: 'info' (biru), 'sebelum' (kuning), 'sesudah' (hijau); tag = label kecil di atas kartu."""
     t = f'<div class="tag">{tag}</div>' if tag else ''
     st.markdown(f'<div class="kartu {jenis}">{t}{isi}</div>', unsafe_allow_html=True)
 
 
 def sb(teks, sebelum, sesudah):
+    """Menampilkan satu masalah EDA: judul, lalu dua kartu berdampingan (kondisi sebelum dan sesudah mitigasi)."""
     st.markdown(f'#### {teks}')
     a, b = st.columns(2)
     with a:
@@ -374,36 +417,47 @@ def sb(teks, sebelum, sesudah):
 
 
 # ----------------------------------------------------------------------
-# Data dan pipeline
+# 5. Data dan pipeline
 # ----------------------------------------------------------------------
 @st.cache_data
 def muat_data():
+    """Membaca AmesHousing.csv. Di-cache supaya file tidak dibaca ulang tiap interaksi."""
     return pd.read_csv(DATA_FILE)
 
 
 def mask_anomali(d):
+    """Penanda anomali: rumah sangat luas (> 4000 sqft) tetapi harganya murah (< $300.000)."""
     return (d['Gr Liv Area'] > 4000) & (d[TARGET] < 300000)
 
 
 @st.cache_data
 def siapkan(df):
+    """Membuang anomali, menjadikan target log1p, lalu membagi data latih 80% dan data uji 20%.
+    Split dilakukan sebelum langkah preprocessing lain agar data uji tidak bocor ke model."""
     anomali = df[mask_anomali(df)]
     bersih = df.drop(index=anomali.index).reset_index(drop=True)
-    X = bersih.drop(columns=[TARGET, 'Order', 'PID'])
-    y = np.log1p(bersih[TARGET])
+    X = bersih.drop(columns=[TARGET, 'Order', 'PID'])   # Order dan PID hanya kolom identitas
+    y = np.log1p(bersih[TARGET])                        # log1p menstabilkan harga yang menceng ke kanan
     Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.2, random_state=42)
     return dict(anomali=anomali, bersih=bersih, X=X, y=y, Xtr=Xtr, Xte=Xte, ytr=ytr, yte=yte)
 
 
 def buat_preprocessor(pca_kolinear=True, indikator=False, lanjutan=False):
+    """Membangun ColumnTransformer: memproses tiap kelompok fitur dengan langkah yang sesuai.
+    - pca_kolinear : PCA (95% varians) pada kelompok fitur kolinear
+    - indikator    : tambahkan kolom penanda nilai kosong (missing indicator) pada fitur skewed
+    - lanjutan     : tambahkan Overall Qual dan Neighborhood"""
+    # Fitur skewed: isi kosong dengan median -> log1p -> RobustScaler (tahan outlier)
     pipe_skew = Pipeline([
         ('impute', SimpleImputer(strategy='median', add_indicator=indikator)),
         ('log', FunctionTransformer(np.log1p, feature_names_out='one-to-one')),
         ('scale', RobustScaler()),
     ])
+    # Fitur kolinear: median -> StandardScaler (wajib sebelum PCA) -> PCA opsional
     langkah = [('impute', SimpleImputer(strategy='median')), ('scale', StandardScaler())]
     if pca_kolinear:
         langkah.append(('pca', PCA(n_components=0.95, random_state=42)))
+    # Kategorikal: isi kosong dengan modus -> One-Hot Encoding
     pipe_cat = Pipeline([
         ('impute', SimpleImputer(strategy='most_frequent')),
         ('ohe', OneHotEncoder(handle_unknown='ignore', sparse_output=False)),
@@ -414,9 +468,10 @@ def buat_preprocessor(pca_kolinear=True, indikator=False, lanjutan=False):
         ('cat', pipe_cat, CAT_FEATURES + (CAT_LOK if lanjutan else [])),
     ]
     if lanjutan:
+        # Overall Qual (1-10) cukup diimputasi dan di-scaling
         bagian.append(('kualitas', Pipeline([('impute', SimpleImputer(strategy='median')),
                                              ('scale', StandardScaler())]), NUM_ORD))
-    return ColumnTransformer(bagian, remainder='drop')
+    return ColumnTransformer(bagian, remainder='drop')   # kolom lain dibuang
 
 
 def pipa(model, mode='kolinear', indikator=False, lanjutan=False):
@@ -429,6 +484,7 @@ def pipa(model, mode='kolinear', indikator=False, lanjutan=False):
     return Pipeline(langkah)
 
 
+# Ringkasan konfigurasi enam model (ditampilkan di tabel halaman Modelling)
 MODEL_INFO = [
     ('Ridge', 'Linear terregularisasi (L2)', 'alpha=1.0'),
     ('ElasticNet', 'Linear terregularisasi (L1+L2)', 'alpha=0.001, l1_ratio=0.5'),
@@ -440,6 +496,7 @@ MODEL_INFO = [
 
 
 def daftar_model():
+    """Enam algoritma regresi yang dibandingkan (objek baru tiap dipanggil)."""
     return {
         'Ridge': Ridge(alpha=1.0),
         'ElasticNet': ElasticNet(alpha=0.001, l1_ratio=0.5, max_iter=10000),
@@ -450,15 +507,20 @@ def daftar_model():
     }
 
 
+# Tiga metrik yang dihitung saat cross-validation
 SCORING = {'mae': 'neg_mean_absolute_error', 'rmse': 'neg_root_mean_squared_error', 'r2': 'r2'}
 
 
 def _eksperimen(lanjutan):
+    """Inti eksperimen: 5-fold CV untuk 6 model, pilih terbaik (RMSE CV terendah), uji pada data uji,
+    hitung permutation importance, dan latih ulang tiap model pada seluruh data bersih untuk dipakai prediksi."""
     fitur = USED_LANJUT if lanjutan else USED
     S = siapkan(muat_data())
     Xtr, Xte, ytr, yte = S['Xtr'], S['Xte'], S['ytr'], S['yte']
     pipes = {n: pipa(m, lanjutan=lanjutan) for n, m in daftar_model().items()}
     kf = KFold(n_splits=5, shuffle=True, random_state=42)
+
+    # Tahap 1: validasi silang pada data latih (dasar pemilihan model terbaik)
     rows, folds = [], {}
     for nama, pipe in pipes.items():
         cv = cross_validate(pipe, Xtr, ytr, cv=kf, scoring=SCORING, n_jobs=1)
@@ -468,6 +530,8 @@ def _eksperimen(lanjutan):
     hasil_cv = pd.DataFrame(rows).sort_values('RMSE').reset_index(drop=True)
     best = hasil_cv.loc[0, 'Model']
 
+    # Tahap 2: latih pada data latih, uji pada data uji (metrik dikembalikan ke USD dengan expm1),
+    # lalu latih ulang pada seluruh data bersih untuk model akhir
     uji_rows, fit_train, final_models = [], {}, {}
     for nama, pipe in pipes.items():
         m = clone(pipe).fit(Xtr, ytr)
@@ -480,6 +544,8 @@ def _eksperimen(lanjutan):
     uji_all = pd.DataFrame(uji_rows)
     u = uji_all[uji_all['Model'] == best].iloc[0]
     uji = {'r2': u['R2'], 'mae_usd': u['MAE (USD)'], 'rmse_usd': u['RMSE (USD)'], 'rmse_log': u['RMSE (log)']}
+
+    # Tahap 3: seberapa penting tiap fitur (acak satu fitur, lihat berapa galat naik)
     eval_model = fit_train[best]
     pred_log = eval_model.predict(Xte)
     imp = permutation_importance(eval_model, Xte[fitur], yte, n_repeats=5, random_state=42,
@@ -490,21 +556,30 @@ def _eksperimen(lanjutan):
                 pred_log=pred_log, prep_fit=buat_preprocessor(lanjutan=lanjutan).fit(Xtr), final_models=final_models)
 
 
+# cache_resource menyimpan objek model terlatih; pelatihan hanya terjadi sekali per sesi server
 @st.cache_resource(show_spinner='Melatih dan mengevaluasi 6 model dasar (hanya sekali, sekitar 20-60 detik)...')
 def eksperimen():
+    """Eksperimen model dasar (11 fitur)."""
     return _eksperimen(False)
 
 
 @st.cache_resource(show_spinner='Melatih 6 model lanjutan dengan kualitas dan lokasi (hanya sekali, sekitar 20-60 detik)...')
 def eksperimen_lanjutan():
+    """Eksperimen model lanjutan (13 fitur: ditambah kualitas bangunan dan lingkungan)."""
     return _eksperimen(True)
 
 
+# ----------------------------------------------------------------------
+# 6. Fungsi analisis (dipakai halaman EDA, Persiapan Data, PCA, Pengembangan)
+# ----------------------------------------------------------------------
 def n_komponen(evr, batas):
+    """Jumlah komponen PCA minimum agar varians kumulatif mencapai 'batas' (misal 0.95)."""
     return int((np.cumsum(evr) < batas - 1e-12).sum() + 1)
 
 
 def vif_frame(data):
+    """Menghitung VIF (Variance Inflation Factor) manual dengan regresi kuadrat terkecil.
+    VIF tinggi (> 10) = fitur sangat tumpang tindih dengan fitur lain (multikolinearitas)."""
     A = data.values.astype(float)
     A = (A - A.mean(0)) / A.std(0)
     out = {}
@@ -519,12 +594,14 @@ def vif_frame(data):
 
 @st.cache_data
 def hitung_vif():
+    """VIF untuk 5 fitur kolinear (nilai kosong diisi median)."""
     data = muat_data()[NUM_COLINEAR]
     return vif_frame(data.fillna(data.median()))
 
 
 @st.cache_data
 def info_pca():
+    """PCA pada fitur kolinear saja: proporsi varians per komponen dan tabel loading (bobot fitur)."""
     S = siapkan(muat_data())
     pipe = Pipeline([('impute', SimpleImputer(strategy='median')), ('scale', StandardScaler()),
                      ('pca', PCA(random_state=42))]).fit(S['Xtr'][NUM_COLINEAR])
@@ -535,6 +612,7 @@ def info_pca():
 
 @st.cache_data
 def info_pca_penuh():
+    """PCA pada seluruh matriks fitur hasil preprocessing (eksperimen dari PCA_AmesHousing.ipynb)."""
     S = siapkan(muat_data())
     prep = buat_preprocessor(pca_kolinear=False).fit(S['Xtr'])
     Z = prep.transform(S['Xtr'])
@@ -543,6 +621,7 @@ def info_pca_penuh():
 
 @st.cache_data(show_spinner='Menghitung dampak PCA terhadap performa (validasi silang)...')
 def dampak_pca():
+    """Membandingkan tiga konfigurasi (tanpa PCA, PCA kolinear, PCA seluruh matriks) pada Ridge dan HistGradBoosting."""
     S = siapkan(muat_data())
     kf = KFold(n_splits=5, shuffle=True, random_state=42)
     rows = []
@@ -559,6 +638,7 @@ def dampak_pca():
 
 @st.cache_data(show_spinner='Menganalisis data hilang...')
 def analisis_missing():
+    """Analisis data hilang: sebaran kosong, dampak listwise deletion, akurasi imputasi, dan dampak ke model."""
     df = muat_data()
     S = siapkan(df)
     kosong = df.isna().sum()
@@ -578,6 +658,7 @@ def analisis_missing():
     tertutup.loc[idx, 'Lot Frontage'] = np.nan
     pred_med = np.full(len(idx), tertutup['Lot Frontage'].median())
     pred_knn_raw = KNNImputer(n_neighbors=5).fit_transform(tertutup)[idx, 0]
+    # KNN dengan scaling: data distandardisasi dulu, hasil imputasi dikembalikan ke skala asli
     sc = StandardScaler().fit(tertutup)
     z = KNNImputer(n_neighbors=5).fit_transform(sc.transform(tertutup))
     pred_knn_z = z[idx, 0] * sc.scale_[0] + sc.mean_[0]
@@ -597,10 +678,12 @@ def analisis_missing():
 
 @st.cache_data(show_spinner='Menghitung 10 analisis EDA...')
 def analisis_eda(df):
+    """Menghitung angka bukti untuk 10 masalah kritis EDA (kebocoran data, skewness, data hilang, VIF,
+    paradoks metrik, korelasi, kolom ID, masking effect, subpopulasi, outlier valid)."""
     A = {}
     y = df[TARGET]
     X1 = df[['Gr Liv Area']]
-    # 1. leakage
+    # 1. leakage: scaler di-fit sebelum split (bocor) vs hanya pada data latih (terisolasi)
     xb = StandardScaler().fit_transform(X1)
     a, b, c, d_ = train_test_split(xb, y, test_size=0.2, random_state=42)
     A['leak_bocor'] = rmse_fn(d_, LinearRegression().fit(a, c).predict(b))
@@ -643,7 +726,7 @@ def analisis_eda(df):
     lolos = ['Gr Liv Area', 'Overall Qual']
     A['imp_id_sesudah'] = pd.Series(DecisionTreeRegressor(random_state=42).fit(Xid.loc[tr.index, lolos], tr[TARGET])
                                     .feature_importances_, index=lolos)
-    # 8. masking effect
+    # 8. masking effect: Z-Score klasik vs Modified Z-Score (median dan MAD)
     sm = pd.concat([y, pd.Series([10000000.0])]).reset_index(drop=True)
     A['z_klasik'] = int((np.abs(stats.zscore(sm)) > 3).sum())
     md = np.median(sm)
@@ -664,6 +747,7 @@ def analisis_eda(df):
     return A
 
 
+# Ruang pencarian hyperparameter acak untuk RandomizedSearch (halaman Pengembangan Model)
 DIST = {
     'model__learning_rate': loguniform(0.02, 0.3),
     'model__max_iter': randint(150, 600),
@@ -675,6 +759,7 @@ DIST = {
 
 @st.cache_resource(show_spinner='Menjalankan RandomizedSearch 5-fold (sekitar 1-2 menit)...')
 def jalankan_random():
+    """RandomizedSearch (20 kombinasi x 5 fold) pada HistGradBoosting model lanjutan; data uji hanya dipakai di akhir."""
     S = siapkan(muat_data())
     pipe = pipa(HistGradientBoostingRegressor(random_state=42), lanjutan=True)
     rs = RandomizedSearchCV(pipe, DIST, n_iter=20, cv=KFold(n_splits=5, shuffle=True, random_state=42),
@@ -699,6 +784,8 @@ def jalankan_random():
 
 @st.cache_resource(show_spinner='Menjalankan nested cross-validation (sekitar 1-2 menit)...')
 def jalankan_nested():
+    """Nested CV: loop luar (5 fold) menilai performa, loop dalam (RandomizedSearch 3 fold) memilih parameter.
+    Hasilnya estimasi performa yang tidak terlalu optimistis."""
     S = siapkan(muat_data())
     pipe = pipa(HistGradientBoostingRegressor(random_state=42), lanjutan=True)
     dalam = RandomizedSearchCV(pipe, DIST, n_iter=6, cv=KFold(n_splits=3, shuffle=True, random_state=1),
@@ -710,6 +797,8 @@ def jalankan_nested():
 
 @st.cache_data(show_spinner=False)
 def analisis_galat():
+    """Menganalisis galat model lanjutan pada data uji: per segmen harga (kuartil) dan rumah di luar rentang data latih
+    (di bawah persentil 1 atau di atas persentil 99). Hasilnya juga dipakai peringatan di halaman Prediksi."""
     S = siapkan(muat_data())
     E = eksperimen_lanjutan()
     num = NUM_SKEWED + NUM_COLINEAR
@@ -730,15 +819,18 @@ def analisis_galat():
     return dict(per_seg=per_seg, rentang=rentang, ringkas=ringkas)
 
 
+# Daftar halaman; diisi di bagian navigasi paling bawah, lalu dipakai st.page_link pada Beranda
 PAGES = {}
 
 # ======================================================================
-# HALAMAN
+# 7. HALAMAN (satu fungsi = satu halaman di sidebar)
 # ======================================================================
 def beranda():
+    """Halaman Beranda: hero, ringkasan dataset, peta perjalanan proyek, dan hasil utama model dasar vs lanjutan."""
     d = muat_data()
     S = siapkan(d)
     R = eksperimen()
+    # Banner hero (HTML + CSS di atas)
     st.markdown(
         f'''<div class="hero"><div class="judul">Estimasi Harga Rumah Ames Housing</div>
         <p>Dari data mentah sampai prediksi: eksplorasi, penanganan data hilang, PCA, enam algoritma regresi,
@@ -756,6 +848,7 @@ def beranda():
           f"(skewness {d[TARGET].skew():.2f}), fitur ukuran saling tumpang tindih (VIF di atas 100), "
           f"data hilang, dan outlier.", 'info', 'LATAR MASALAH')
 
+    # Kartu navigasi ke halaman-halaman lain (3 kartu per baris)
     st.subheader('Peta perjalanan proyek')
     langkah = [
         ('1. Memahami data', 'Profil dataset, struktur fitur, dan distribusi harga.', 'dataset'),
@@ -772,6 +865,7 @@ def beranda():
                 st.write(t)
                 st.page_link(PAGES[k], label='Buka halaman', icon=':material/arrow_forward:')
 
+    # Ringkasan metrik: model dasar, lalu model lanjutan dengan selisih terhadap model dasar
     st.subheader('Hasil utama')
     B = eksperimen_lanjutan()
     u, ub = R['uji'], B['uji']
@@ -795,7 +889,7 @@ def dashboard():
     """Dashboard dari bab2.py (Bab II laporan) - kode asli dipertahankan, lalu ditambah eksplorasi lanjutan."""
     df = muat_data()
 
-    # 2.1 Elemen teks dan pengaturan judul
+    # Judul halaman dan deskripsi singkat dataset (teks berwarna memakai sintaks :blue[], :green[], :orange[])
     st.title('Dashboard Analisis Harga Rumah Ames')
     st.header('Eksplorasi Dataset Ames Housing')
     st.markdown(
@@ -809,7 +903,7 @@ def dashboard():
     # 'Tabel Data dan Filter Data' di bawahnya, sehingga tempatnya disiapkan lebih dulu.
     kotak_ringkasan = st.container()
 
-    # 2.4 Input form: filter data (dipindah dari sidebar ke bawah judul tabel)
+    # Form filter: Neighborhood, rentang tahun bangun, dan rentang harga (dipindah dari sidebar ke bawah judul tabel)
     st.subheader('Tabel Data dan Filter Data')
     with st.container(border=True):
         f1, f2, f3 = st.columns(3)
@@ -829,11 +923,12 @@ def dashboard():
     if nb != 'Semua':
         data = data[data['Neighborhood'] == nb]
 
+    # Jika filter terlalu ketat sehingga tidak ada data, tampilkan peringatan dan hentikan halaman
     if data.empty:
         st.warning('Tidak ada rumah yang cocok dengan filter. Ubah pilihan filter di atas.')
         st.stop()
 
-    # 2.2 st.metric di dalam st.columns (diisi ke kotak di bagian atas)
+    # Kartu metrik ringkasan (diisi ke kotak di bagian atas halaman, sesuai data terfilter)
     with kotak_ringkasan:
         st.subheader('Ringkasan Data')
         m1, m2, m3, m4 = st.columns(4)
@@ -843,13 +938,13 @@ def dashboard():
         m3.metric('Rata-rata Gr Liv Area', f'{data["Gr Liv Area"].mean():,.0f} sqft')
         m4.metric('Rata-rata Overall Qual', f'{data["Overall Qual"].mean():.1f}')
 
-    # 2.2 st.dataframe: tabel interaktif
+    # Tabel interaktif hasil filter + tombol unduh CSV
     kolom_utama = ['Neighborhood', 'Year Built', 'Overall Qual', 'Gr Liv Area', 'Lot Area', 'SalePrice']
     st.dataframe(data if semua_kolom else data[kolom_utama])
     st.download_button('Download hasil filter (CSV)', (data if semua_kolom else data[kolom_utama]).to_csv(index=False).encode('utf-8'),
                        file_name='ames_filter.csv', mime='text/csv')
 
-    # 2.3 Visualisasi dan 2.5 st.columns
+    # Visualisasi data: dua grafik berdampingan, satu grafik distribusi di bawahnya
     st.subheader('Visualisasi Data')
     kiri, kanan = st.columns(2)
 
@@ -864,12 +959,13 @@ def dashboard():
     st.write('**Distribusi harga rumah (jumlah rumah per kelompok harga, kelipatan $50.000)**')
     st.bar_chart(data['SalePrice'].floordiv(50000).mul(50000).value_counts().sort_index())
 
-    # ---------------- Pengembangan (tambahan baru) ----------------
+    # ---------------- Eksplorasi lanjutan (pengembangan dari kode bab2.py) ----------------
     st.divider()
     st.subheader('Eksplorasi Lanjutan')
     st.caption('Mengikuti filter pada bagian Tabel Data dan Filter Data.')
     t1, t2, t3 = st.tabs(['Korelasi dengan harga', 'Harga per Neighborhood', 'Fitur kategorikal'])
     with t1:
+        # 12 fitur numerik yang paling berkorelasi dengan harga (diurutkan dari nilai absolut terbesar)
         kor = (data.select_dtypes('number').corr()[TARGET].drop([TARGET, 'Order', 'PID'], errors='ignore')
                .dropna().sort_values(key=abs, ascending=False).head(12))
         st.bar_chart(kor)
@@ -888,6 +984,7 @@ def dashboard():
 
 
 def tentang_dataset():
+    """Halaman Tentang Dataset: latar belakang, struktur fitur, data mentah, dan distribusi harga."""
     d = muat_data()
     judul('Tentang Dataset', 'Ames Housing: catatan penjualan rumah tinggal di Ames, Iowa, Amerika Serikat')
     t1, t2, t3, t4 = st.tabs(['Latar belakang', 'Struktur fitur', 'Data mentah', 'Distribusi harga'])
@@ -908,6 +1005,7 @@ def tentang_dataset():
                     'setelah data dibersihkan dan disiapkan dengan benar?')
 
     with t2:
+        # Mengelompokkan tipe kolom menjadi 3 kategori yang mudah dibaca
         tipe = d.dtypes.map(lambda t: 'Teks (kategorikal)' if not pd.api.types.is_numeric_dtype(t)
                             else ('Bilangan bulat' if pd.api.types.is_integer_dtype(t) else 'Desimal'))
         c = st.columns(4)
@@ -923,6 +1021,7 @@ def tentang_dataset():
             st.dataframe(pd.DataFrame({'Tipe': tipe, 'Data kosong': d.isna().sum()}))
 
     with t3:
+        # Pengguna memilih kolom dan jumlah baris yang ingin dilihat
         pilih = st.multiselect('Kolom ditampilkan', d.columns.tolist(),
                                default=['Neighborhood', 'Year Built', 'Overall Qual', 'Gr Liv Area', 'Lot Area', TARGET],
                                key='td_kolom')
@@ -931,6 +1030,7 @@ def tentang_dataset():
         st.caption('Data mentah belum dibersihkan. Anomali dan data kosong ditangani pada halaman Persiapan Data.')
 
     with t4:
+        # Perbandingan distribusi harga asli (menceng) dan setelah log1p (lebih simetris)
         fig, ax = plt.subplots(1, 2, figsize=(10, 3.4))
         ax[0].hist(d[TARGET], bins=50, color='#2563eb')
         gaya(ax[0], f'SalePrice asli (skewness {d[TARGET].skew():.2f})')
@@ -945,6 +1045,7 @@ def tentang_dataset():
 
 
 def eda():
+    """Halaman EDA: pemeriksaan kualitas data, eksplorasi fitur, dan 10 masalah kritis beserta mitigasinya."""
     d = muat_data()
     A = analisis_eda(d)
     judul('Eksplorasi Data (EDA)', 'Memeriksa kualitas data mentah, lalu membuktikan 10 masalah kritis beserta mitigasinya.')
@@ -955,6 +1056,7 @@ def eda():
     c[1].metric('Baris duplikat', int(d.duplicated().sum()))
     c[2].metric('Anomali harga-luas', int(mask_anomali(d).sum()), help='Gr Liv Area > 4000 sqft tetapi SalePrice < $300.000')
     c[3].metric('Kolom punya data kosong', int((d.isna().sum() > 0).sum()))
+    # Hitung baris yang mengandung outlier menurut aturan Tukey (di luar Q1 - 1,5 IQR atau Q3 + 1,5 IQR)
     ukuran = d[NUM_SKEWED + NUM_COLINEAR]
     q1, q3 = ukuran.quantile(0.25), ukuran.quantile(0.75)
     iqr = q3 - q1
@@ -969,6 +1071,7 @@ def eda():
     st.subheader('Jelajahi fitur')
     t1, t2, t3 = st.tabs(['Distribusi', 'Hubungan dengan harga', 'Korelasi'])
     with t1:
+        # Histogram dan boxplot untuk fitur numerik pilihan pengguna
         fitur = st.selectbox('Pilih fitur numerik', NUM_ALL, index=NUM_ALL.index('Gr Liv Area'), key='eda_dist')
         s = d[fitur].dropna()
         fig, ax = plt.subplots(1, 2, figsize=(10, 3.2))
@@ -979,6 +1082,7 @@ def eda():
         fig.tight_layout()
         tampil_fig(fig)
     with t2:
+        # Scatter fitur vs harga; titik anomali diberi warna berbeda
         fitur = st.selectbox('Pilih fitur numerik', NUM_ALL, index=NUM_ALL.index('Gr Liv Area'), key='eda_hub')
         tmp = d[[fitur, TARGET]].dropna().copy()
         tmp['Status'] = np.where(mask_anomali(d.loc[tmp.index]), 'Anomali', 'Normal')
@@ -986,6 +1090,7 @@ def eda():
         st.caption(f'Korelasi {fitur} dengan SalePrice: {tmp[fitur].corr(tmp[TARGET]):.2f}. Titik "Anomali" adalah rumah > 4000 sqft '
                    'dengan harga < $300.000.')
     with t3:
+        # Heatmap korelasi antar fitur numerik dan harga (nilai ditulis di setiap kotak)
         kol = NUM_ALL + [TARGET]
         kor = d[kol].corr()
         fig, ax = plt.subplots(figsize=(7.5, 5.5))
@@ -1004,6 +1109,7 @@ def eda():
         tampil_fig(fig)
         st.caption('Fitur ukuran (Gr Liv Area, 1st Flr SF, Total Bsmt SF) saling berkorelasi tinggi sekaligus kuat terhadap harga.')
 
+    # 10 masalah EDA dibagi ke tiga tab; setiap masalah ditampilkan dengan pola sebelum vs sesudah mitigasi
     st.subheader('10 masalah kritis EDA')
     st.caption('Setiap masalah didiagnosis, dimitigasi, lalu dibuktikan dengan perbandingan sebelum dan sesudah. '
                'Seluruh angka dihitung langsung dari data.')
@@ -1068,6 +1174,7 @@ def eda():
 
 
 def preprocessing():
+    """Halaman Persiapan Data: langkah cleaning, anomali dan split, data hilang, skewness, dan pipeline."""
     d = muat_data()
     S = siapkan(d)
     R = eksperimen()
@@ -1078,6 +1185,7 @@ def preprocessing():
     t1, t2, t3, t4, t5 = st.tabs(['Langkah cleaning', 'Anomali & split', 'Data hilang', 'Skewness & scaling', 'Pipeline'])
 
     with t1:
+        # Tabel ringkasan semua langkah cleaning beserta kondisi, tindakan, dan alasannya
         ukuran = d[NUM_SKEWED + NUM_COLINEAR]
         q1, q3 = ukuran.quantile(0.25), ukuran.quantile(0.75)
         iqr = q3 - q1
@@ -1100,6 +1208,7 @@ def preprocessing():
         st.caption('Semua langkah yang bergantung pada statistik data (imputasi, scaling, PCA, encoding) hanya di-fit pada data latih.')
 
     with t2:
+        # Jumlah baris sebelum/sesudah pembuangan anomali, lalu ukuran data latih dan uji
         c = st.columns(3)
         c[0].metric('Baris awal', f'{len(d):,}')
         c[1].metric('Anomali dibuang', len(S['anomali']))
@@ -1114,6 +1223,7 @@ def preprocessing():
         st.write('Split dilakukan **sebelum** imputasi, scaling, PCA, dan encoding, sehingga tidak ada informasi data uji yang bocor ke model.')
 
     with t3:
+        # Bagian 0: ringkasan jumlah data kosong
         kos = M['kosong']
         fm = kos[kos.index.isin(USED)]
         c = st.columns(4)
@@ -1163,6 +1273,7 @@ def preprocessing():
         st.markdown('#### 5. Dampak pada model')
         dm = M['dampak']
         st.dataframe(dm.style.format({'RMSE CV (log)': '{:.4f}', 'R2 CV': '{:.4f}'}), hide_index=True)
+        # Kesimpulan otomatis: indikator missing dianggap berguna bila RMSE turun lebih dari 0,0005
         selisih = dm.loc[0, 'RMSE CV (log)'] - dm.loc[1, 'RMSE CV (log)']
         if selisih > 0.0005:
             st.success(f'Menambahkan indikator missing menurunkan RMSE CV sebesar {selisih:.4f}. Layak dipertimbangkan untuk pipeline akhir.')
@@ -1173,6 +1284,7 @@ def preprocessing():
                    'KNN membutuhkan fitur bantu di dalam pipeline.')
 
     with t4:
+        # Skewness fitur skewed sebelum dan sesudah log1p, plus histogram pembanding
         sk = pd.DataFrame({
             'Skewness asli': [d[f].dropna().skew() for f in NUM_SKEWED],
             'Skewness setelah log1p': [np.log1p(d[f].dropna()).skew() for f in NUM_SKEWED],
@@ -1191,6 +1303,7 @@ def preprocessing():
         st.write('Fitur numerik kolinear memakai StandardScaler (syarat sebelum PCA), karena PCA sensitif terhadap skala.')
 
     with t5:
+        # Kode pipeline ditampilkan sebagai teks (st.code), bukan dijalankan; kode yang berjalan ada di buat_preprocessor()
         st.code('''pipe_num_skewed = Pipeline([
     ('impute', SimpleImputer(strategy='median')),
     ('log', FunctionTransformer(np.log1p)),
@@ -1210,6 +1323,7 @@ preprocessor = ColumnTransformer([
     ('colinear', pipe_num_colinear, num_colinear),
     ('cat', pipe_cat, cat_features),
 ], remainder='drop')''', language='python')
+        # Bukti pipeline bekerja: transformasi data uji, hitung jumlah fitur dan pastikan tidak ada NaN
         prep = R['prep_fit']
         Xt = prep.transform(S['Xte'])
         nama = [n.split('__', 1)[-1] for n in prep.get_feature_names_out()]
@@ -1222,6 +1336,7 @@ preprocessor = ColumnTransformer([
 
 
 def pca_page():
+    """Halaman PCA: scree plot interaktif, VIF, loading komponen, dampak PCA ke performa, dan kesimpulan."""
     judul('Reduksi Dimensi dengan PCA', 'Menggabungkan fitur yang saling tumpang tindih menjadi komponen yang tidak berkorelasi.')
     evr_k, muatan = info_pca()
     evr_p, dim_p = info_pca_penuh()
@@ -1236,6 +1351,7 @@ def pca_page():
 
     t1, t2, t3, t4, t5 = st.tabs(['Scree plot', 'Multikolinearitas (VIF)', 'Loading komponen', 'Dampak PCA', 'Kesimpulan'])
     with t1:
+        # Pengguna memilih cakupan PCA dan target varians; jumlah komponen dihitung otomatis
         ruang = st.radio('Cakupan PCA', ['Fitur kolinear saja (dipakai pipeline utama)', 'Seluruh matriks fitur (eksperimen)'],
                          horizontal=True, key='pca_ruang')
         evr, dim = (evr_k, len(NUM_COLINEAR)) if ruang.startswith('Fitur') else (evr_p, dim_p)
@@ -1247,6 +1363,7 @@ def pca_page():
         c[1].metric('Komponen terpilih', k, f'-{(1 - k / dim) * 100:.0f}% dimensi')
         c[2].metric('Varians dipertahankan', f'{kum[k - 1] * 100:.1f}%')
         c[3].metric('Varians PC1 + PC2', f'{evr[:2].sum() * 100:.1f}%')
+        # Scree plot: batang = varians tiap komponen, garis tangga = varians kumulatif
         fig, ax = plt.subplots(figsize=(8, 3.5))
         x = np.arange(1, len(evr) + 1)
         ax.bar(x, evr, color='#60a5fa', label='Varians per komponen')
@@ -1268,6 +1385,7 @@ def pca_page():
         st.warning(f"Fitur ber-VIF tinggi: {', '.join(vif[vif > 10].index)}. Gr Liv Area kurang lebih sama dengan 1st Flr SF + 2nd Flr SF, "
                    'sehingga ketiganya membawa informasi yang berulang. (Angka ini memakai 5 fitur kolinear; halaman EDA memakai 4 fitur.)')
     with t3:
+        # Tabel loading diberi gradasi warna: biru/merah = arah dan kekuatan kontribusi fitur pada komponen
         st.write('Bobot (loading) tiap fitur pada komponen utama. Biru dan merah menunjukkan arah dan kekuatan kontribusi.')
         st.dataframe(muatan.iloc[:4].style.background_gradient(cmap='RdBu_r', vmin=-1, vmax=1, axis=None).format('{:.2f}'))
         st.caption(f'PC1 menjelaskan {evr_k[0] * 100:.1f}% varians dan didominasi fitur ukuran bangunan; PC2 menjelaskan {evr_k[1] * 100:.1f}%.')
@@ -1279,6 +1397,7 @@ def pca_page():
         st.bar_chart(pv)
         st.caption('Waktu latih diukur langsung di komputer ini, sehingga bisa berbeda di mesin lain.')
     with t5:
+        # Kesimpulan dibuat otomatis dari angka: kalimat akurasi menyesuaikan apakah PCA menaikkan atau menurunkan RMSE
         dp = dampak_pca()
         hgb = dp[dp['Model'] == 'HistGradBoosting'].set_index('Konfigurasi')['RMSE CV (log)']
         beda = hgb['PCA pada fitur kolinear'] - hgb['Tanpa PCA']
@@ -1295,12 +1414,14 @@ def pca_page():
 
 
 def modelling():
+    """Halaman Modelling & Evaluasi (model dasar 11 fitur): audit data, validasi silang, metrik, hasil data uji, fitur penting."""
     d = muat_data()
     R = eksperimen()
     h, uji = R['hasil_cv'], R['uji']
     judul('Modelling & Evaluasi', 'Enam algoritma regresi dibandingkan dengan 5-fold cross-validation, lalu diuji pada data uji (20%).')
     num = NUM_SKEWED + NUM_COLINEAR
     vif = hitung_vif()
+    # Matriks korelasi absolut segitiga atas (tanpa diagonal) untuk menghitung pasangan fitur berkorelasi tinggi
     kor = d[num].corr().abs().where(np.triu(np.ones((len(num), len(num))), 1).astype(bool))
     st.info('Halaman ini membahas model **dasar** (11 fitur). Versi yang ditambah kualitas bangunan dan lingkungan ada di halaman **Pengembangan Model**.')
     st.subheader('Audit data dan pemilihan algoritma')
@@ -1323,6 +1444,7 @@ def modelling():
 
     t1, t2, t3, t4 = st.tabs(['Validasi silang', 'Metrik evaluasi', 'Hasil data uji', 'Fitur penting'])
     with t1:
+        # Tabel hasil CV: nilai terbaik per kolom disorot warna hijau tua
         tabel = h.rename(columns={'RMSE_std': 'RMSE std'})
         st.dataframe(tabel.style.highlight_min(subset=['MAE', 'RMSE'], props='background-color:#134e4a;color:#ecfeff;font-weight:600').highlight_max(subset=['R2'], props='background-color:#134e4a;color:#ecfeff;font-weight:600')
                      .format({c: '{:.4f}' for c in tabel.columns if c != 'Model'}), hide_index=True)
@@ -1336,6 +1458,7 @@ def modelling():
             st.dataframe(lipatan.loc[h['Model']].round(4))
         st.caption('Selisih antarmodel kecil, jadi bacalah bersama simpangan baku (garis error).')
     with t2:
+        # Penjelasan rumus metrik evaluasi (dirender sebagai LaTeX)
         st.markdown('Karena target dimodelkan dalam skala log, metrik dilaporkan pada dua skala: log (untuk perbandingan model) dan USD (untuk dibaca manusia).')
         st.latex(r'RMSE = \sqrt{\frac{1}{n}\sum_{i=1}^{n}(y_i-\hat{y}_i)^2}')
         st.latex(r'MAE = \frac{1}{n}\sum_{i=1}^{n}|y_i-\hat{y}_i|')
@@ -1343,6 +1466,7 @@ def modelling():
         st.markdown('- **RMSE** menghukum galat besar lebih berat.\n- **MAE** adalah rata-rata galat dalam dolar, mudah dipahami.\n'
                     '- **R²** menyatakan proporsi variasi harga yang dijelaskan model.')
     with t3:
+        # Evaluasi satu kali pada data uji untuk semua model (pemilihan model tetap dari CV)
         ua = R['uji_all']
         st.write('Evaluasi pada data uji (20%). Pemilihan model tetap berdasarkan validasi silang, bukan berdasarkan tabel ini.')
         st.dataframe(ua.style.highlight_max(subset=['R2'], props='background-color:#134e4a;color:#ecfeff;font-weight:600').highlight_min(subset=['MAE (USD)', 'RMSE (USD)', 'RMSE (log)'], props='background-color:#134e4a;color:#ecfeff;font-weight:600')
@@ -1352,6 +1476,7 @@ def modelling():
         c[1].metric('MAE (USD)', usd(uji['mae_usd']))
         c[2].metric('RMSE (USD)', usd(uji['rmse_usd']))
         c[3].metric('RMSE (log)', f"{uji['rmse_log']:.4f}")
+        # Kiri: scatter aktual vs prediksi (garis merah = prediksi sempurna); kanan: sebaran galat
         aktual, prediksi = np.expm1(R['y_test']), np.expm1(R['pred_log'])
         fig, ax = plt.subplots(1, 2, figsize=(11, 4))
         ax[0].scatter(aktual, prediksi, alpha=0.5, s=12, color='#2563eb')
@@ -1366,6 +1491,7 @@ def modelling():
         fig.tight_layout()
         tampil_fig(fig)
     with t4:
+        # Permutation importance model dasar
         imp = R['imp']
         kol = imp.columns[1]
         fig, ax = plt.subplots(figsize=(8, 3.8))
@@ -1375,6 +1501,7 @@ def modelling():
         tampil_fig(fig)
         st.caption('Model dasar (11 fitur). Semakin besar kenaikan galat saat sebuah fitur diacak, semakin penting fitur itu bagi model.')
 
+        # Permutation importance model lanjutan; fitur tambahan (kualitas dan lokasi) diberi warna oranye
         st.divider()
         B = eksperimen_lanjutan()
         impb = B['imp']
@@ -1392,11 +1519,13 @@ def modelling():
                    f"Grafik ini dihitung pada model terbaik versi lanjutan ({B['best']}), sehingga urutan fitur bisa berbeda dari grafik 11 fitur di atas.")
 
 
+# Ruang pencarian Grid Search (2 x 2 x 2 = 8 kombinasi) untuk HistGradBoosting model dasar
 GRID = {'model__learning_rate': [0.05, 0.1], 'model__max_iter': [200, 400], 'model__max_leaf_nodes': [15, 31]}
 
 
 @st.cache_resource(show_spinner='Menjalankan Grid Search 5-fold (sekitar 1 menit)...')
 def jalankan_grid():
+    """Grid Search 5-fold pada HistGradBoosting model dasar; data uji hanya dipakai setelah parameter terbaik terpilih."""
     S = siapkan(muat_data())
     gs = GridSearchCV(pipa(HistGradientBoostingRegressor(random_state=42)), GRID,
                       cv=KFold(n_splits=5, shuffle=True, random_state=42), scoring='neg_root_mean_squared_error', n_jobs=1)
@@ -1412,6 +1541,7 @@ def jalankan_grid():
 
 
 def optimasi():
+    """Halaman Optimasi Model: Grid Search pada HistGradBoosting (dijalankan hanya saat tombol ditekan)."""
     R = eksperimen()
     judul('Optimasi Model', 'Hyperparameter Tuning pada HistGradBoosting dengan Grid Search dan validasi silang 5-fold.')
     t1, t2, t3 = st.tabs(['Latar belakang', 'Skema Grid Search', 'Hasil sebelum vs sesudah'])
@@ -1440,6 +1570,7 @@ gs = GridSearchCV(pipeline, GRID, cv=KFold(5, shuffle=True, random_state=42),
                   scoring='neg_root_mean_squared_error')
 gs.fit(X_train, y_train)''', language='python')
     with t3:
+        # Grid Search lama, jadi baru dijalankan setelah tombol ditekan; status disimpan di session_state agar tetap tampil
         if st.button('Jalankan Grid Search', type='primary'):
             st.session_state['grid_jalan'] = True
         if not st.session_state.get('grid_jalan'):
@@ -1465,15 +1596,18 @@ gs.fit(X_train, y_train)''', language='python')
 
 
 def pengembangan():
+    """Halaman Pengembangan Model: model lanjutan, RandomizedSearch, nested CV, dan pemantauan rentang data."""
     d = muat_data()
     A = eksperimen()
     B = eksperimen_lanjutan()
     judul('Pengembangan Model', 'Pengembangan lanjutan: fitur kualitas dan lokasi, tuning lebih luas, nested cross-validation, dan pemantauan rentang data.')
+    # ha/hb = hasil CV dasar/lanjutan; ua/ub = hasil data uji dasar/lanjutan (di-index berdasarkan nama model)
     ha, hb = A['hasil_cv'].set_index('Model'), B['hasil_cv'].set_index('Model')
     ua, ub = A['uji_all'].set_index('Model'), B['uji_all'].set_index('Model')
     t1, t2, t3, t4 = st.tabs(['Fitur kualitas & lokasi', 'Tuning lebih luas', 'Nested cross-validation', 'Pemantauan rentang'])
 
     with t1:
+        # Perbandingan model dasar vs lanjutan untuk keenam algoritma
         r = d['Overall Qual'].corr(d[TARGET])
         st.markdown('Model dasar hanya memakai 11 fitur ukuran dan zonasi. Model lanjutan menambah dua fitur yang sebelumnya belum dipakai:')
         st.dataframe(pd.DataFrame([
@@ -1506,6 +1640,7 @@ def pengembangan():
         tampil_fig(fig)
 
     with t2:
+        # RandomizedSearch dijalankan hanya saat tombol ditekan; hasil di-cache
         st.markdown('**RandomizedSearch** mencoba kombinasi parameter acak dari rentang yang lebih luas daripada Grid Search sebelumnya, '
                     'sehingga lebih efisien untuk ruang parameter yang besar. Dilakukan pada HistGradBoosting model lanjutan.')
         st.dataframe(pd.DataFrame({
@@ -1535,6 +1670,7 @@ def pengembangan():
             st.info('Tekan tombol untuk menjalankan RandomizedSearch (sekitar 1-2 menit). Hasilnya disimpan di cache.')
 
     with t3:
+        # Nested CV: estimasi performa yang lebih jujur karena pemilihan parameter dipisah dari penilaian
         st.markdown('Pada validasi silang biasa, parameter dipilih dan dinilai pada lipatan yang sama sehingga hasilnya cenderung terlalu optimistis. '
                     '**Nested cross-validation** memisahkannya: *loop luar* (5 fold) menilai performa, *loop dalam* (RandomizedSearch 3 fold) '
                     'memilih parameter hanya dari data latih loop luar.')
@@ -1557,6 +1693,7 @@ hasil = cross_validate(dalam, X_train, y_train, cv=KFold(5), scoring=...)''', la
             st.info('Tekan tombol untuk menjalankan nested cross-validation (sekitar 1-2 menit). Hasilnya disimpan di cache.')
 
     with t4:
+        # Analisis galat per segmen harga dan untuk rumah di luar rentang data latih
         G = analisis_galat()
         rg = G['ringkas']
         st.markdown(f"Galat model lanjutan ({rg['model']}) pada data uji dianalisis menurut segmen harga dan menurut apakah rumah berada "
@@ -1583,6 +1720,8 @@ hasil = cross_validate(dalam, X_train, y_train, cv=KFold(5), scoring=...)''', la
 
 
 def segmen(d, seg):
+    """Menghasilkan nilai isian tipikal (median/modus) untuk profil rumah 'murah' (25% termurah),
+    'median' (seluruh rumah), atau 'mahal' (25% termahal). Dipakai tombol isi cepat di halaman Prediksi."""
     q1, q3 = d[TARGET].quantile([0.25, 0.75])
     sub = {'murah': d[d[TARGET] <= q1], 'median': d, 'mahal': d[d[TARGET] >= q3]}[seg]
     nilai = {f: float(sub[f].median()) for f in NUM_SKEWED + NUM_COLINEAR}
@@ -1593,16 +1732,19 @@ def segmen(d, seg):
 
 
 def terapkan_profil(seg):
+    """Callback tombol: menulis nilai profil ke session_state sehingga semua isian form ikut berubah."""
     for f, v in segmen(muat_data(), seg).items():
         st.session_state['in_' + f] = v
 
 
 def prediksi_satu():
+    """Halaman Prediksi Satu Rumah: pilih model, isi spesifikasi, lalu tampilkan estimasi harga dan kisarannya."""
     d = muat_data()
     A = eksperimen()
     B = eksperimen_lanjutan()
     G = analisis_galat()
     judul('Prediksi Harga Satu Rumah', 'Pilih model, isi spesifikasi rumah, lalu lihat estimasi harga beserta kisarannya.')
+    # Saat halaman pertama kali dibuka, isi form dengan profil rumah median
     if 'in_Neighborhood' not in st.session_state:
         terapkan_profil('median')
     st.markdown('#### 1. Jenis model dan profil awal')
@@ -1626,6 +1768,7 @@ def prediksi_satu():
 
     st.markdown('#### 2. Spesifikasi rumah')
     kol = st.columns(3)
+    # Fungsi kecil pembuat isian; nilainya disimpan di session_state dengan kunci 'in_<nama fitur>'
     def isian_num(wadah, f):
         lo, hi = BATAS[f]
         wadah.number_input(LABEL_ID[f], min_value=lo, max_value=hi, step=1.0, format='%.0f', key='in_' + f)
@@ -1649,18 +1792,22 @@ def prediksi_satu():
         st.caption('Kualitas Bangunan dan Lingkungan tidak aktif karena tidak dipakai model dasar (11 fitur).')
 
     st.markdown('#### 3. Hasil estimasi')
+    # Prediksi baru dihitung setelah tombol ditekan
     if not st.button('Estimasi harga', type='primary', key='b_estimasi'):
         st.info('Atur spesifikasi di atas, lalu tekan **Estimasi harga**.')
         st.stop()
     v = {f: st.session_state['in_' + f] for f in USED_LANJUT}
+    # Validasi: luas hunian seharusnya mendekati lantai 1 + lantai 2
     if abs(v['Gr Liv Area'] - (v['1st Flr SF'] + v['2nd Flr SF'])) > 300:
         st.warning('Luas Area Hunian (Gr Liv Area) biasanya mendekati Luas Lantai 1 + Luas Lantai 2. Periksa kembali isian Anda.')
+    # Peringatan bila ada isian di luar persentil 1-99 data latih (galat cenderung lebih besar)
     rg = G['rentang']
     luar = [f for f in NUM_SKEWED + NUM_COLINEAR if not (rg.loc[f, 'Persentil 1'] <= v[f] <= rg.loc[f, 'Persentil 99'])]
     if luar:
         st.warning('Isian berikut berada di luar rentang umum data latih (persentil 1-99): '
                    + ', '.join(LABEL_ID[f].split(' - ')[0] for f in luar)
                    + '. Galat dalam dolar cenderung lebih besar pada rumah seperti ini, jadi anggap estimasi sebagai perkiraan kasar.')
+    # Prediksi: model memprediksi log1p(harga), lalu dikembalikan ke USD dengan expm1
     baru = pd.DataFrame([v])[fitur]
     harga = float(np.expm1(R['final_models'][nama].predict(baru))[0])
     mae = float(R['uji_all'].loc[R['uji_all']['Model'] == nama, 'MAE (USD)'].iloc[0])
@@ -1675,6 +1822,7 @@ def prediksi_satu():
 
 
 def prediksi_massal():
+    """Halaman Prediksi Massal: unggah CSV berisi banyak rumah, hitung prediksi, lalu unduh hasilnya."""
     d = muat_data()
     A = eksperimen()
     B = eksperimen_lanjutan()
@@ -1692,6 +1840,7 @@ def prediksi_massal():
                            file_name='contoh_ames.csv', mime='text/csv')
     daftar = list(R['final_models'].keys())
     nama = st.selectbox('Model', daftar, index=daftar.index(R['best']), key=f'pm_model_{int(lanjut)}')
+    # Sumber data: file unggahan, atau 300 baris contoh dari dataset; jika keduanya kosong, halaman berhenti
     file = st.file_uploader('Unggah file CSV', type='csv')
     contoh = st.checkbox('Tidak punya file? Pakai 300 baris contoh dari dataset')
     if file is not None:
@@ -1702,11 +1851,13 @@ def prediksi_massal():
     else:
         st.info('Unggah file CSV atau centang contoh data untuk memulai.')
         st.stop()
+    # Validasi kolom wajib sebelum prediksi
     kurang = [k for k in fitur if k not in data.columns]
     if kurang:
         st.error(f'Kolom berikut tidak ditemukan: {kurang}. '
                  + ('Pilih jenis model **Dasar** bila file Anda tidak memuat Overall Qual dan Neighborhood.' if lanjut else ''))
         st.stop()
+    # Prediksi dalam log lalu dikembalikan ke USD; ditambahkan sebagai kolom baru
     hasil = data.copy()
     hasil['Prediksi SalePrice (USD)'] = np.expm1(R['final_models'][nama].predict(data[fitur])).round(0)
     p = hasil['Prediksi SalePrice (USD)']
@@ -1715,6 +1866,7 @@ def prediksi_massal():
     c[1].metric('Rata-rata prediksi', usd(p.mean()))
     c[2].metric('Termurah', usd(p.min()))
     c[3].metric('Termahal', usd(p.max()))
+    # Jika file memuat SalePrice asli, hitung juga akurasi prediksinya
     if TARGET in hasil.columns:
         m = st.columns(2)
         m[0].metric('MAE terhadap harga asli', usd(mean_absolute_error(hasil[TARGET], p)))
@@ -1731,6 +1883,7 @@ def prediksi_massal():
 
 
 def kesimpulan():
+    """Halaman Kesimpulan: ringkasan temuan (angka diambil dari hasil perhitungan) dan keterbatasan."""
     d = muat_data()
     A = eksperimen()
     B = eksperimen_lanjutan()
@@ -1752,6 +1905,7 @@ def kesimpulan():
         kartu(f"<b>2. Menambah kualitas bangunan dan lingkungan</b> menurunkan RMSE CV terbaik dari {ha.loc[0, 'RMSE']:.4f} menjadi "
               f"{hb.loc[0, 'RMSE']:.4f}; pada data uji R² naik ke {ub['r2']:.3f}, MAE turun ke {usd(ub['mae_usd'])}, RMSE {usd(ub['rmse_usd'])}."
               f"{ganti_pemenang} Fitur paling berpengaruh: {top3}.", 'sesudah')
+        # Poin 3 dan 4 hanya berisi angka bila RandomizedSearch / nested CV sudah dijalankan di halaman Pengembangan Model
         if st.session_state.get('rs_jalan'):
             Gr = jalankan_random()
             kartu(f"<b>3. RandomizedSearch</b> pada HistGradBoosting lanjutan menurunkan RMSE CV dari "
@@ -1791,6 +1945,7 @@ def kesimpulan():
 
 
 def referensi():
+    """Halaman Referensi & Penyusun: identitas kelompok, sumber data, sumber teori, alat, dan kontak."""
     judul('Referensi & Penyusun', 'Identitas penyusun, sumber data, sumber teori, serta alat yang dipakai pada website ini.')
 
     # A. Penyusun
@@ -1853,13 +2008,15 @@ def referensi():
 
 
 # ----------------------------------------------------------------------
-# NAVIGASI
+# 8. NAVIGASI
 # ----------------------------------------------------------------------
+# Jika file data tidak ada, tampilkan pesan error dan hentikan aplikasi
 if not os.path.exists(DATA_FILE):
     st.title('Estimasi Harga Rumah Ames Housing')
     st.error(f'Berkas {DATA_FILE} tidak ditemukan. Letakkan di folder yang sama dengan streamlit_app.py, lalu muat ulang.')
     st.stop()
 
+# Mendaftarkan setiap fungsi halaman sebagai st.Page (judul dan ikon di sidebar)
 PAGES.update({
     'beranda': st.Page(beranda, title='Beranda', icon=':material/home:', default=True),
     'dashboard': st.Page(dashboard, title='Dashboard Analisis', icon=':material/dashboard:'),
@@ -1875,6 +2032,7 @@ PAGES.update({
     'kesimpulan': st.Page(kesimpulan, title='Kesimpulan', icon=':material/task_alt:'),
     'referensi': st.Page(referensi, title='Referensi & Penyusun', icon=':material/menu_book:'),
 })
+# Pengelompokan menu sidebar berdasarkan tahap proyek
 MENU = {
     'Pengantar': [PAGES['beranda'], PAGES['dashboard'], PAGES['dataset'], PAGES['eda']],
     'Persiapan Data': [PAGES['prep'], PAGES['pca']],
@@ -1886,4 +2044,4 @@ try:
     halaman = st.navigation(MENU, expanded=True)   # semua halaman selalu tampil
 except TypeError:                                   # Streamlit versi lama tanpa parameter expanded
     halaman = st.navigation(MENU)
-halaman.run()
+halaman.run()   # menjalankan halaman yang sedang dipilih di sidebar
